@@ -1,0 +1,54 @@
+From 8ca0638aa42705816edadd294804577ea7892990 Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:57:42 +0100
+Subject: [PATCH 324/325] Bluetooth: hci_qca: keep links across system sleep
+ when the UART can wake
+
+The core's suspend notifier disconnects every device on each system
+suspend, so on a phone headphones drop and reconnect whenever it
+sleeps, and audio comes back only after A2DP is set up again. When the
+UART has a wake interrupt the controller's in-band sleep wakes the host
+for traffic, as on Android, so skip the notifier then
+(HCI_UART_NO_SUSPEND_NOTIFIER). The wake flag sits on the UART, above
+the serial core's port devices, so look for it up the parent chain.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/bluetooth/hci_qca.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index b36387322d28..013422dd497b 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -619,6 +619,27 @@ static int qca_open(struct hci_uart *hu)
+ 
+ 	hu->priv = qca;
+ 
++	/* A controller that can wake the host through its UART (an RX wake
++	 * interrupt) keeps its links across system sleep, as on Android: its
++	 * in-band sleep wakes the host for traffic. The core's suspend
++	 * notifier would instead disconnect every device on each suspend, so
++	 * headphones drop and reconnect whenever a phone sleeps.
++	 */
++	if (hu->serdev) {
++		struct device *dev;
++
++		/* The wake interrupt belongs to the UART, above the serial
++		 * core's port devices.
++		 */
++		for (dev = hu->serdev->ctrl->dev.parent; dev; dev = dev->parent) {
++			if (device_may_wakeup(dev)) {
++				set_bit(HCI_UART_NO_SUSPEND_NOTIFIER,
++					&hu->flags);
++				break;
++			}
++		}
++	}
++
+ 	if (hu->serdev) {
+ 		qcadev = serdev_device_get_drvdata(hu->serdev);
+ 
+-- 
+2.56.1
+

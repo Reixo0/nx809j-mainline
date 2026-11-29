@@ -1,0 +1,74 @@
+From 8ad4fba4d52e822e997eee1aad66dc51bd5ac7fe Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:57:42 +0100
+Subject: [PATCH 325/325] arm64: dts: qcom: kaanapali-nubia-nx809j: wake on
+ Bluetooth UART RX
+
+Give the Bluetooth UART the RX wake interrupt (gpio27, PDC-mapped) that
+Android's device tree uses, with sleep pin states as on sc7280-qcard:
+CTS bus-hold, RTS pulled down so the controller may wake the host, TX
+and RX pulled up. The controller then wakes the phone for traffic and
+connection requests, and links stay up through sleep.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/qcom/kaanapali-nubia-nx809j.dts  | 36 +++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+index f6e86c0165d0..f1c6b6c5c148 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+@@ -2374,6 +2374,35 @@ trigger_right_int_default: trigger-right-int-default-state {
+ 		drive-strength = <6>;
+ 		bias-pull-up;
+ 	};
++
++	/* Bluetooth UART in system sleep (as Android, sc7280-qcard): RX is a
++	 * wake interrupt the controller pulls low to wake the host.
++	 */
++	bt_uart_sleep_cts: bt-uart-sleep-cts-state {
++		pins = "gpio24";
++		function = "gpio";
++		bias-bus-hold;
++	};
++
++	/* RTS low tells the controller it may wake the host at any time. */
++	bt_uart_sleep_rts: bt-uart-sleep-rts-state {
++		pins = "gpio25";
++		function = "gpio";
++		bias-pull-down;
++	};
++
++	bt_uart_sleep_tx: bt-uart-sleep-tx-state {
++		pins = "gpio26";
++		function = "gpio";
++		bias-pull-up;
++	};
++
++	/* Pulled up so a floating controller TX cannot wake the host. */
++	bt_uart_sleep_rx: bt-uart-sleep-rx-state {
++		pins = "gpio27";
++		function = "gpio";
++		bias-pull-up;
++	};
+ };
+ 
+ &uart7 {
+@@ -2381,6 +2410,13 @@ &uart7 {
+ };
+ 
+ &uart18 {
++	/delete-property/ interrupts;
++	interrupts-extended = <&intc GIC_SPI 587 IRQ_TYPE_LEVEL_HIGH>,
++			      <&tlmm 27 IRQ_TYPE_EDGE_FALLING>;
++	pinctrl-names = "default", "sleep";
++	pinctrl-1 = <&bt_uart_sleep_cts>, <&bt_uart_sleep_rts>,
++		    <&bt_uart_sleep_tx>, <&bt_uart_sleep_rx>;
++
+ 	status = "okay";
+ 
+ 	/* Bluetooth half of the peach combo: a WCN7860-style Brahma controller */
+-- 
+2.56.1
+
