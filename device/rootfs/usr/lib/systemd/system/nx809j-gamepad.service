@@ -1,0 +1,15 @@
+[Unit]
+Description=NX809J Virtual DualSense & controller remapper
+After=multi-user.target steinerd.service hapticd.service
+
+[Service]
+ExecStartPre=-/usr/bin/modprobe uhid
+ExecStartPre=-/usr/bin/modprobe uinput
+ExecStartPre=-/usr/bin/modprobe hid-playstation
+ExecStart=/usr/bin/nx809j-gamepad
+ExecReload=/usr/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

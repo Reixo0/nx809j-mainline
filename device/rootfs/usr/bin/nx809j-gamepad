@@ -1,0 +1,1390 @@
+#!/usr/bin/python3
+"""NX809J controller emulator & per-controller button remapper daemon.
+
+Reads ~/.config/denial/gaming.json (auto-reloaded on change) and manages:
+  1. Virtual DualSense (/dev/uhid, USB 054c:0ce6) for controllers marked
+     emulate=true when controller.enabled=true:
+     - Grabs the physical controller's evdev nodes and hides its hidraw node
+       so apps and Steam only see the Virtual DualSense.
+     - Injects live phone gyroscope + accelerometer from steinerd (D-Bus
+       org.steinerd.Sensors1) when controller.phone_gyro=true.
+     - Forwards DualSense rumble output reports to hapticd (D-Bus
+       org.hapticd.Haptics1) when controller.rumble_haptics=true.
+     - Merges RedMagic built-in shoulder triggers into L1/R1 when
+       controller.trigger_role == "dualsense".
+     - Applies per-controller single-button and multi-button combo remaps.
+  2. Standalone uinput remapper for non-emulated controllers that have
+     entries in controller.remaps (controllers with emulate=false and no
+     remaps are left completely untouched).
+"""
+
+import errno
+import fcntl
+import glob
+import json
+import math
+import os
+import select
+import signal
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import evdev
+from evdev import ecodes as e
+
+# ---------------------------------------------------------------------------
+# UHID kernel ABI (include/uapi/linux/uhid.h)
+# ---------------------------------------------------------------------------
+UHID_DESTROY = 1
+UHID_START = 2
+UHID_STOP = 3
+UHID_OPEN = 4
+UHID_CLOSE = 5
+UHID_OUTPUT = 6
+UHID_GET_REPORT = 9
+UHID_GET_REPORT_REPLY = 10
+UHID_CREATE2 = 11
+UHID_INPUT2 = 12
+UHID_SET_REPORT = 13
+UHID_SET_REPORT_REPLY = 14
+
+UHID_DATA_MAX = 4096
+BUS_USB = 0x0003
+
+DS_VID = 0x054C
+DS_PID = 0x0CE6
+DS_INPUT_REPORT_USB = 0x01
+DS_INPUT_REPORT_USB_SIZE = 64
+DS_OUTPUT_REPORT_USB = 0x02
+DS_FEATURE_CALIBRATION = 0x05
+DS_FEATURE_PAIRING_INFO = 0x09
+DS_FEATURE_FIRMWARE_INFO = 0x20
+
+# DualSense button masks (hid-playstation.c)
+DS_BTN0_SQUARE = 1 << 4
+DS_BTN0_CROSS = 1 << 5
+DS_BTN0_CIRCLE = 1 << 6
+DS_BTN0_TRIANGLE = 1 << 7
+
+DS_BTN1_L1 = 1 << 0
+DS_BTN1_R1 = 1 << 1
+DS_BTN1_L2 = 1 << 2
+DS_BTN1_R2 = 1 << 3
+DS_BTN1_CREATE = 1 << 4
+DS_BTN1_OPTIONS = 1 << 5
+DS_BTN1_L3 = 1 << 6
+DS_BTN1_R3 = 1 << 7
+
+DS_BTN2_PS_HOME = 1 << 0
+DS_BTN2_TOUCHPAD = 1 << 1
+
+# Standard USB DualSense HID Report Descriptor:
+# - Input report 0x01: 63 bytes (64 bytes with Report ID)
+# - Output report 0x02: 62 bytes (63 bytes with Report ID)
+# - Feature reports 0x05 (40 B), 0x09 (19 B), 0x20 (63 B)
+DUALSENSE_USB_RDESC = bytes([
+    0x05, 0x01,        # Usage Page (Generic Desktop)
+    0x09, 0x05,        # Usage (Gamepad)
+    0xA1, 0x01,        # Collection (Application)
+    # Input Report 0x01 (63 bytes payload)
+    0x85, 0x01,        #   Report ID (1)
+    0x09, 0x30,        #   Usage (X)
+    0x09, 0x31,        #   Usage (Y)
+    0x09, 0x32,        #   Usage (Z)
+    0x09, 0x35,        #   Usage (Rz)
+    0x09, 0x33,        #   Usage (Rx)
+    0x09, 0x34,        #   Usage (Ry)
+    0x15, 0x00,        #   Logical Minimum (0)
+    0x26, 0xFF, 0x00,  #   Logical Maximum (255)
+    0x75, 0x08,        #   Report Size (8)
+    0x95, 0x06,        #   Report Count (6)
+    0x81, 0x02,        #   Input (Data,Var,Abs)
+    # seq_number
+    0x06, 0x00, 0xFF,  #   Usage Page (Vendor Defined 0xFF00)
+    0x09, 0x20,        #   Usage (0x20)
+    0x95, 0x01,        #   Report Count (1)
+    0x81, 0x02,        #   Input (Data,Var,Abs)
+    # Hat switch (4 bits)
+    0x05, 0x01,        #   Usage Page (Generic Desktop)
+    0x09, 0x39,        #   Usage (Hat Switch)
+    0x15, 0x00,        #   Logical Minimum (0)
+    0x25, 0x07,        #   Logical Maximum (7)
+    0x35, 0x00,        #   Physical Minimum (0)
+    0x46, 0x3B, 0x01,  #   Physical Maximum (315)
+    0x65, 0x14,        #   Unit (Eng Rot: Angular Pos)
+    0x75, 0x04,        #   Report Size (4)
+    0x95, 0x01,        #   Report Count (1)
+    0x81, 0x42,        #   Input (Data,Var,Abs,Null)
+    0x65, 0x00,        #   Unit (None)
+    # 14 buttons + 6 padding bits + 8 vendor bits = 28 bits (3.5 bytes)
+    0x05, 0x09,        #   Usage Page (Button)
+    0x19, 0x01,        #   Usage Minimum (1)
+    0x29, 0x0F,        #   Usage Maximum (15)
+    0x15, 0x00,        #   Logical Minimum (0)
+    0x25, 0x01,        #   Logical Maximum (1)
+    0x75, 0x01,        #   Report Size (1)
+    0x95, 0x0F,        #   Report Count (15)
+    0x81, 0x02,        #   Input (Data,Var,Abs)
+    0x75, 0x01,        #   Report Size (1)
+    0x95, 0x0D,        #   Report Count (13)
+    0x81, 0x03,        #   Input (Const,Var,Abs)
+    # Remaining 52 bytes of DualSense input report (IMU, timestamp, touchpad, status)
+    0x06, 0x00, 0xFF,  #   Usage Page (Vendor Defined 0xFF00)
+    0x09, 0x21,        #   Usage (0x21)
+    0x15, 0x00,        #   Logical Minimum (0)
+    0x26, 0xFF, 0x00,  #   Logical Maximum (255)
+    0x75, 0x08,        #   Report Size (8)
+    0x95, 0x34,        #   Report Count (52)
+    0x81, 0x02,        #   Input (Data,Var,Abs)
+    # Output Report 0x02 (62 bytes payload -> 63 bytes total)
+    0x85, 0x02,        #   Report ID (2)
+    0x09, 0x22,        #   Usage (0x22)
+    0x95, 0x3E,        #   Report Count (62)
+    0x91, 0x02,        #   Output (Data,Var,Abs)
+    # Feature Report 0x05: Calibration (40 bytes payload -> 41 bytes total)
+    0x85, 0x05,        #   Report ID (5)
+    0x09, 0x23,        #   Usage (0x23)
+    0x95, 0x28,        #   Report Count (40)
+    0xB1, 0x02,        #   Feature (Data,Var,Abs)
+    # Feature Report 0x09: Pairing / MAC info (19 bytes payload -> 20 bytes total)
+    0x85, 0x09,        #   Report ID (9)
+    0x09, 0x24,        #   Usage (0x24)
+    0x95, 0x13,        #   Report Count (19)
+    0xB1, 0x02,        #   Feature (Data,Var,Abs)
+    # Feature Report 0x20: Firmware info (63 bytes payload -> 64 bytes total)
+    0x85, 0x20,        #   Report ID (32)
+    0x09, 0x25,        #   Usage (0x25)
+    0x95, 0x3F,        #   Report Count (63)
+    0xB1, 0x02,        #   Feature (Data,Var,Abs)
+    0xC0,              # End Collection
+])
+
+# Action word -> list of DualSense (byte_idx in buttons[0..3], bitmask) pairs
+ACTION_TO_DS_BITS = {
+    "home": [(2, DS_BTN2_PS_HOME)],
+    "share": [(1, DS_BTN1_CREATE)],
+    "options": [(1, DS_BTN1_OPTIONS)],
+    "touchpad": [(2, DS_BTN2_TOUCHPAD)],
+    "l3": [(1, DS_BTN1_L3)],
+    "r3": [(1, DS_BTN1_R3)],
+    "l1": [(1, DS_BTN1_L1)],
+    "r1": [(1, DS_BTN1_R1)],
+    "steam_qam": [(2, DS_BTN2_PS_HOME), (0, DS_BTN0_CROSS)],
+    "game_menu": [(2, DS_BTN2_PS_HOME), (0, DS_BTN0_CIRCLE)],
+}
+
+# Action word -> list of Linux evdev key codes (for standalone non-emulated remapper)
+ACTION_TO_EVDEV = {
+    "home": [e.BTN_MODE],
+    "share": [e.BTN_SELECT],
+    "options": [e.BTN_START],
+    "touchpad": [e.BTN_LEFT],
+    "l3": [e.BTN_THUMBL],
+    "r3": [e.BTN_THUMBR],
+    "l1": [e.BTN_TL],
+    "r1": [e.BTN_TR],
+    "steam_qam": [e.BTN_MODE, e.BTN_SOUTH],
+    "game_menu": [e.BTN_MODE, e.BTN_EAST],
+}
+
+# Standard evdev button -> DualSense (byte_idx in buttons[0..3], bitmask)
+EVDEV_TO_DS_BIT = {
+    e.BTN_WEST: (0, DS_BTN0_SQUARE),
+    e.BTN_SOUTH: (0, DS_BTN0_CROSS),
+    e.BTN_EAST: (0, DS_BTN0_CIRCLE),
+    e.BTN_NORTH: (0, DS_BTN0_TRIANGLE),
+    e.BTN_TL: (1, DS_BTN1_L1),
+    e.BTN_TR: (1, DS_BTN1_R1),
+    e.BTN_TL2: (1, DS_BTN1_L2),
+    e.BTN_TR2: (1, DS_BTN1_R2),
+    e.BTN_SELECT: (1, DS_BTN1_CREATE),
+    e.BTN_START: (1, DS_BTN1_OPTIONS),
+    e.BTN_THUMBL: (1, DS_BTN1_L3),
+    e.BTN_THUMBR: (1, DS_BTN1_R3),
+    e.BTN_MODE: (2, DS_BTN2_PS_HOME),
+    e.BTN_LEFT: (2, DS_BTN2_TOUCHPAD),
+}
+
+HAT_MAP = {
+    (0, -1): 0,
+    (1, -1): 1,
+    (1, 0): 2,
+    (1, 1): 3,
+    (0, 1): 4,
+    (-1, 1): 5,
+    (-1, 0): 6,
+    (-1, -1): 7,
+    (0, 0): 8,
+}
+
+# Gyro: 16 raw counts = 1 deg/s (range ±2048 deg/s)
+RAD_S_TO_DS_RAW = (180.0 / math.pi) * 16.0
+# Accel: 8192 raw counts = 1g (range ±4g)
+MPS2_TO_DS_RAW = 8192.0 / 9.80665
+
+
+def clamp_i16(val: float) -> int:
+    iv = int(round(val))
+    if iv > 32767:
+        return 32767
+    if iv < -32767:
+        return -32767
+    return iv
+
+
+def clamp_u8(val: float) -> int:
+    iv = int(round(val))
+    if iv < 0:
+        return 0
+    if iv > 255:
+        return 255
+    return iv
+
+
+def find_config_path() -> Path:
+    if len(sys.argv) > 2 and sys.argv[1] == "--config":
+        return Path(sys.argv[2])
+    env_cfg = os.environ.get("NX809J_GAMING_CONFIG")
+    if env_cfg:
+        return Path(env_cfg)
+    for candidate in (
+        Path("/home/alarm/.config/denial/gaming.json"),
+        Path.home() / ".config/denial/gaming.json",
+    ):
+        if candidate.parent.exists():
+            return candidate
+    return Path("/home/alarm/.config/denial/gaming.json")
+
+
+# ---------------------------------------------------------------------------
+# D-Bus bridge to steinerd (IMU) and hapticd (phone rumble) via GLib/Gio
+# ---------------------------------------------------------------------------
+class SensorAndHapticsBridge:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.accel = (0.0, 9.80665, 0.0)
+        self.gyro = (0.0, 0.0, 0.0)
+        self.orientation = "left-up"
+        self._imu_wanted = False
+        self._imu_claimed = False
+        self._conn = None
+        self._loop = None
+        self._ready = threading.Event()
+        self._rumble_lock = threading.Lock()
+        self._last_rumble_ts = 0.0
+        self._last_rumble_amp = 0.0
+        self._rumble_effect_id = 0
+        self._thread = threading.Thread(target=self._run, name="dbus-bridge", daemon=True)
+        self._thread.start()
+        self._ready.wait(timeout=3.0)
+
+    def _run(self):
+        try:
+            from gi.repository import Gio, GLib
+        except Exception as exc:
+            print(f"nx809j-gamepad: GLib/Gio unavailable ({exc}); gyro & haptics disabled", file=sys.stderr)
+            self._ready.set()
+            return
+
+        self._GLib = GLib
+        self._Gio = Gio
+        try:
+            self._conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except Exception as exc:
+            print(f"nx809j-gamepad: system D-Bus connect failed: {exc}", file=sys.stderr)
+            self._ready.set()
+            return
+
+        self._conn.signal_subscribe(
+            "org.steinerd",
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            "/org/steinerd",
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self._on_steinerd_props,
+        )
+        self._loop = GLib.MainLoop()
+        self._ready.set()
+        self._loop.run()
+
+    def _on_steinerd_props(self, _conn, _sender, _path, _iface, _sig, params):
+        try:
+            iface_name, changed, _inv = params.unpack()
+        except Exception:
+            return
+        if iface_name != "org.steinerd.Sensors1":
+            return
+        with self._lock:
+            if "Acceleration" in changed:
+                a = changed["Acceleration"]
+                if len(a) == 3:
+                    self.accel = (float(a[0]), float(a[1]), float(a[2]))
+            if "RotationRate" in changed:
+                g = changed["RotationRate"]
+                if len(g) == 3:
+                    self.gyro = (float(g[0]), float(g[1]), float(g[2]))
+            if "Orientation" in changed:
+                self.orientation = str(changed["Orientation"])
+
+    def set_imu_wanted(self, wanted: bool):
+        if wanted == self._imu_wanted:
+            return
+        self._imu_wanted = wanted
+        if self._conn is None or self._loop is None:
+            return
+        self._GLib.idle_add(self._sync_imu_claims)
+
+    def _sync_imu_claims(self):
+        if self._imu_wanted and not self._imu_claimed:
+            ok = True
+            for sensor in ("gyro", "accel", "orientation"):
+                try:
+                    self._conn.call_sync(
+                        "org.steinerd",
+                        "/org/steinerd",
+                        "org.steinerd.Sensors1",
+                        "Claim",
+                        self._GLib.Variant("(s)", (sensor,)),
+                        None,
+                        self._Gio.DBusCallFlags.NONE,
+                        1000,
+                        None,
+                    )
+                except Exception as exc:
+                    print(f"nx809j-gamepad: steinerd Claim({sensor}) failed: {exc}", file=sys.stderr)
+                    ok = False
+            self._imu_claimed = ok
+            # Read initial orientation once
+            if ok:
+                try:
+                    res = self._conn.call_sync(
+                        "org.steinerd",
+                        "/org/steinerd",
+                        "org.freedesktop.DBus.Properties",
+                        "Get",
+                        self._GLib.Variant("(ss)", ("org.steinerd.Sensors1", "Orientation")),
+                        None,
+                        self._Gio.DBusCallFlags.NONE,
+                        1000,
+                        None,
+                    )
+                    ori = res.unpack()[0]
+                    with self._lock:
+                        self.orientation = str(ori)
+                except Exception:
+                    pass
+        elif not self._imu_wanted and self._imu_claimed:
+            for sensor in ("gyro", "accel", "orientation"):
+                try:
+                    self._conn.call_sync(
+                        "org.steinerd",
+                        "/org/steinerd",
+                        "org.steinerd.Sensors1",
+                        "Release",
+                        self._GLib.Variant("(s)", (sensor,)),
+                        None,
+                        self._Gio.DBusCallFlags.NONE,
+                        1000,
+                        None,
+                    )
+                except Exception:
+                    pass
+            self._imu_claimed = False
+        return False
+
+    def get_dualsense_imu(self) -> tuple[int, int, int, int, int, int]:
+        """Returns (gx, gy, gz, ax, ay, az) in DualSense raw s16 units.
+
+        Automatically rotates the phone's portrait IMU frame into the current
+        screen orientation (normal / left-up / right-up / bottom-up), then into
+        the DualSense physical sensor frame:
+          +X = right across screen (pitch)
+          +Y = out of screen toward player (+1g when lying flat; steering-wheel roll)
+          +Z = down along screen (horizontal yaw when held upright)
+        """
+        with self._lock:
+            ax, ay, az = self.accel
+            gx, gy, gz = self.gyro
+            ori = self.orientation
+
+        # Phone portrait: +px right edge, +py top edge, +pz out of screen.
+        if ori == "normal":
+            sr_a, su_a, so_a = ax, ay, az
+            sr_g, su_g, so_g = gx, gy, gz
+        elif ori == "right-up":
+            sr_a, su_a, so_a = ay, -ax, az
+            sr_g, su_g, so_g = gy, -gx, gz
+        elif ori == "bottom-up":
+            sr_a, su_a, so_a = -ax, -ay, az
+            sr_g, su_g, so_g = -gx, -gy, gz
+        else:
+            # Default: "left-up" (landscape, USB-C on right — GameSir G8)
+            sr_a, su_a, so_a = -ay, ax, az
+            sr_g, su_g, so_g = -gy, gx, gz
+
+        # Screen (right, up, out) -> DualSense (X=right, Y=out, Z=-up)
+        dx_a, dy_a, dz_a = sr_a, so_a, -su_a
+        dx_g, dy_g, dz_g = sr_g, so_g, -su_g
+
+        return (
+            clamp_i16(dx_g * RAD_S_TO_DS_RAW),
+            clamp_i16(dy_g * RAD_S_TO_DS_RAW),
+            clamp_i16(dz_g * RAD_S_TO_DS_RAW),
+            clamp_i16(dx_a * MPS2_TO_DS_RAW),
+            clamp_i16(dy_a * MPS2_TO_DS_RAW),
+            clamp_i16(dz_a * MPS2_TO_DS_RAW),
+        )
+
+    def send_rumble(self, left: int, right: int):
+        if self._conn is None or self._loop is None:
+            return
+        amp = max(left, right) / 255.0
+        now = time.monotonic()
+        with self._rumble_lock:
+            if amp < 0.02:
+                if self._last_rumble_amp < 0.02:
+                    return
+                self._last_rumble_amp = 0.0
+                self._last_rumble_ts = now
+                self._GLib.idle_add(self._haptic_cancel)
+                return
+            # Throttle updates to ~25 Hz while rumbling unless intensity jumped sharply
+            if (now - self._last_rumble_ts) < 0.04 and abs(amp - self._last_rumble_amp) < 0.2:
+                return
+            self._last_rumble_amp = amp
+            self._last_rumble_ts = now
+        self._GLib.idle_add(self._haptic_vibrate, min(1.0, max(0.05, amp)))
+
+    def _haptic_vibrate(self, intensity: float):
+        if self._rumble_effect_id > 0:
+            self._haptic_cancel()
+        try:
+            res = self._conn.call_sync(
+                "org.hapticd",
+                "/org/hapticd/Haptics",
+                "org.hapticd.Haptics1",
+                "Vibrate",
+                self._GLib.Variant("(sud)", ("", 5000, float(intensity))),
+                None,
+                self._Gio.DBusCallFlags.NONE,
+                200,
+                None,
+            )
+            self._rumble_effect_id = int(res.unpack()[0])
+        except Exception:
+            pass
+        return False
+
+    def _haptic_cancel(self):
+        eid = self._rumble_effect_id
+        self._rumble_effect_id = 0
+        if eid <= 0:
+            return False
+        try:
+            self._conn.call_sync(
+                "org.hapticd",
+                "/org/hapticd/Haptics",
+                "org.hapticd.Haptics1",
+                "Cancel",
+                self._GLib.Variant("(t)", (eid,)),
+                None,
+                self._Gio.DBusCallFlags.NONE,
+                200,
+                None,
+            )
+        except Exception:
+            pass
+        return False
+
+    def close(self):
+        self.set_imu_wanted(False)
+        if self._loop is not None:
+            self._GLib.idle_add(self._loop.quit)
+
+
+# ---------------------------------------------------------------------------
+# Virtual DualSense over /dev/uhid
+# ---------------------------------------------------------------------------
+class VirtualDualSense:
+    def __init__(self, slot: int, bridge: SensorAndHapticsBridge):
+        self.slot = slot
+        self.bridge = bridge
+        self.rumble_enabled = True
+        self.seq = 0
+        self.fd = os.open("/dev/uhid", os.O_RDWR | os.O_NONBLOCK)
+        self._create()
+
+    def _create(self):
+        name = b"DualSense Wireless Controller"
+        phys = f"nx809j-vpad-{self.slot}".encode("ascii")
+        uniq = f"02:4e:58:80:90:{self.slot:02x}".encode("ascii")
+        header = struct.pack(
+            "<I128s64s64sHHIIII",
+            UHID_CREATE2,
+            name,
+            phys,
+            uniq,
+            len(DUALSENSE_USB_RDESC),
+            BUS_USB,
+            DS_VID,
+            DS_PID,
+            0x0111,
+            0,
+        )
+        os.write(self.fd, header + DUALSENSE_USB_RDESC)
+
+    def _build_calibration_report(self) -> bytes:
+        # 41 bytes: report_id 0x05 + 17 little-endian s16 values + 6 bytes padding
+        # Gyro: speed=1024+1024=2048 deg/s, range=16384-(-16384)=32768 -> 16 raw = 1 deg/s
+        # Accel: range=8192-(-8192)=16384 -> 8192 raw = 1g
+        buf = bytearray(41)
+        buf[0] = DS_FEATURE_CALIBRATION
+        struct.pack_into(
+            "<17h",
+            buf,
+            1,
+            0, 0, 0,              # gyro pitch/yaw/roll bias
+            16384, -16384,        # gyro pitch plus/minus
+            16384, -16384,        # gyro yaw plus/minus
+            16384, -16384,        # gyro roll plus/minus
+            1024, 1024,           # gyro speed plus/minus
+            8192, -8192,          # accel x plus/minus
+            8192, -8192,          # accel y plus/minus
+            8192, -8192,          # accel z plus/minus
+        )
+        return bytes(buf)
+
+    def _build_pairing_report(self) -> bytes:
+        buf = bytearray(20)
+        buf[0] = DS_FEATURE_PAIRING_INFO
+        # MAC address (little-endian 6 bytes)
+        buf[1:7] = bytes([self.slot & 0xFF, 0x90, 0x80, 0x58, 0x4E, 0x02])
+        return bytes(buf)
+
+    def _build_firmware_report(self) -> bytes:
+        buf = bytearray(64)
+        buf[0] = DS_FEATURE_FIRMWARE_INFO
+        struct.pack_into("<II", buf, 24, 0x00000314, 0x00010000)
+        struct.pack_into("<H", buf, 44, 0x0356)
+        return bytes(buf)
+
+    def handle_uhid_events(self):
+        while True:
+            try:
+                raw = os.read(self.fd, 4380)
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+            if len(raw) < 4:
+                break
+            ev_type = struct.unpack_from("<I", raw, 0)[0]
+            if ev_type == UHID_GET_REPORT:
+                req_id, rnum, _rtype = struct.unpack_from("<IBB", raw, 4)
+                if rnum == DS_FEATURE_CALIBRATION:
+                    data = self._build_calibration_report()
+                    err = 0
+                elif rnum == DS_FEATURE_PAIRING_INFO:
+                    data = self._build_pairing_report()
+                    err = 0
+                elif rnum == DS_FEATURE_FIRMWARE_INFO:
+                    data = self._build_firmware_report()
+                    err = 0
+                else:
+                    data = b""
+                    err = errno.EIO
+                reply = struct.pack("<IIHH", UHID_GET_REPORT_REPLY, req_id, err, len(data)) + data
+                try:
+                    os.write(self.fd, reply)
+                except OSError:
+                    pass
+            elif ev_type == UHID_SET_REPORT:
+                req_id = struct.unpack_from("<I", raw, 4)[0]
+                reply = struct.pack("<IIH", UHID_SET_REPORT_REPLY, req_id, 0)
+                try:
+                    os.write(self.fd, reply)
+                except OSError:
+                    pass
+            elif ev_type == UHID_OUTPUT:
+                if len(raw) >= 4 + UHID_DATA_MAX + 3:
+                    size, _rtype = struct.unpack_from("<HB", raw, 4 + UHID_DATA_MAX)
+                    data = raw[4 : 4 + min(size, UHID_DATA_MAX)]
+                    if (
+                        self.rumble_enabled
+                        and len(data) >= 5
+                        and data[0] == DS_OUTPUT_REPORT_USB
+                        and (data[1] & 0x03) != 0
+                    ):
+                        motor_right = data[3]
+                        motor_left = data[4]
+                        self.bridge.send_rumble(motor_left, motor_right)
+
+    def send_state(
+        self,
+        lx: int,
+        ly: int,
+        rx: int,
+        ry: int,
+        l2: int,
+        r2: int,
+        b0: int,
+        b1: int,
+        b2: int,
+        imu: tuple[int, int, int, int, int, int] | None,
+    ):
+        report = bytearray(DS_INPUT_REPORT_USB_SIZE)
+        report[0] = DS_INPUT_REPORT_USB
+        report[1] = lx
+        report[2] = ly
+        report[3] = rx
+        report[4] = ry
+        report[5] = l2
+        report[6] = r2
+        report[7] = self.seq & 0xFF
+        self.seq = (self.seq + 1) & 0xFF
+        report[8] = b0
+        report[9] = b1
+        report[10] = b2
+        report[11] = 0
+
+        if imu is not None:
+            gx, gy, gz, ax, ay, az = imu
+            struct.pack_into("<6h", report, 16, gx, gy, gz, ax, ay, az)
+        else:
+            # Rest gravity +1g on Y so IMU stays sane even when phone gyro is off
+            struct.pack_into("<6h", report, 16, 0, 0, 0, 0, 8192, 0)
+
+        ts_ticks = (time.monotonic_ns() * 3 // 1000) & 0xFFFFFFFF
+        struct.pack_into("<I", report, 28, ts_ticks)
+
+        # Touchpad inactive (bit 7 set on both contact bytes)
+        report[33] = 0x80
+        report[37] = 0x80
+        # Battery status: charging + 80%
+        report[53] = 0x18
+
+        pkt = struct.pack("<IH", UHID_INPUT2, len(report)) + bytes(report)
+        try:
+            os.write(self.fd, pkt)
+        except OSError:
+            pass
+
+    def close(self):
+        try:
+            os.write(self.fd, struct.pack("<I", UHID_DESTROY))
+        except OSError:
+            pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Physical controller discovery (matches gaming.rs ID format exactly)
+# ---------------------------------------------------------------------------
+def discover_physical_controllers() -> dict[str, dict]:
+    """Returns map of sysfs_hid_path -> {id, name, hidraw_path, event_paths}."""
+    found: dict[str, dict] = {}
+    for entry in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+        uevent_path = os.path.join(entry, "device", "uevent")
+        try:
+            text = Path(uevent_path).read_text(errors="replace")
+        except OSError:
+            continue
+        hid_id = ""
+        hid_name = ""
+        hid_phys = ""
+        for line in text.splitlines():
+            if line.startswith("HID_ID="):
+                hid_id = line[7:].strip()
+            elif line.startswith("HID_NAME="):
+                hid_name = line[9:].strip()
+            elif line.startswith("HID_PHYS="):
+                hid_phys = line[9:].strip()
+        if not hid_name or hid_phys.startswith("nx809j-vpad"):
+            continue
+        parts = hid_id.split(":")
+        if len(parts) != 3:
+            continue
+        vid = parts[1].lstrip("0") or "0"
+        pid = parts[2].lstrip("0") or "0"
+        vid_pid = f"{vid:0>4}:{pid:0>4}".lower()
+
+        lower = hid_name.lower()
+        is_controller = (
+            any(
+                k in lower
+                for k in (
+                    "gamesir",
+                    "dualsense",
+                    "dualshock",
+                    "wireless controller",
+                    "xbox",
+                    "gamepad",
+                    "controller",
+                    "pro controller",
+                    "8bitdo",
+                )
+            )
+            or vid_pid.split(":")[0] in ("054c", "045e", "057e", "3537", "2dc8", "28de")
+        )
+        if not is_controller:
+            continue
+
+        dev_real = os.path.realpath(os.path.join(entry, "device"))
+        event_paths = []
+        has_gamepad_ev = False
+        for ev_sys in sorted(glob.glob(os.path.join(dev_real, "input", "input*", "event*"))):
+            ev_path = "/dev/input/" + os.path.basename(ev_sys)
+            if not os.path.exists(ev_path):
+                continue
+            event_paths.append(ev_path)
+            if not has_gamepad_ev:
+                try:
+                    d = evdev.InputDevice(ev_path)
+                    keys = d.capabilities().get(e.EV_KEY, [])
+                    d.close()
+                    if any(0x120 <= k <= 0x13F for k in keys):
+                        has_gamepad_ev = True
+                except OSError:
+                    pass
+        if not has_gamepad_ev:
+            continue
+
+        ctrl_id = f"{vid_pid}:{hid_name}"
+        hidraw_path = "/dev/" + os.path.basename(entry)
+        found[dev_real] = {
+            "id": ctrl_id,
+            "name": hid_name,
+            "vid_pid": vid_pid,
+            "hidraw_path": hidraw_path,
+            "hidraw_sys": entry,
+            "event_paths": event_paths,
+        }
+    return found
+
+
+def hide_hidraw(hidraw_path: str):
+    try:
+        os.chmod(hidraw_path, 0o600)
+    except OSError:
+        pass
+
+
+def restore_hidraw(hidraw_sys: str):
+    try:
+        subprocess.run(
+            ["udevadm", "trigger", "--action=change", hidraw_sys],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Active Emulated Controller (Mode A: Virtual DualSense)
+# ---------------------------------------------------------------------------
+class EmulatedController:
+    def __init__(self, info: dict, slot: int, bridge: SensorAndHapticsBridge):
+        self.info = info
+        self.ctrl_id = info["id"]
+        self.bridge = bridge
+        self.devs: list[tuple[evdev.InputDevice, str]] = []
+        self.abs_ranges: dict[int, tuple[int, int]] = {}
+        self.raw_pressed: set[int] = set()
+        self.lx = 128
+        self.ly = 128
+        self.rx = 128
+        self.ry = 128
+        self.l2 = 0
+        self.r2 = 0
+        self.hat_x = 0
+        self.hat_y = 0
+        self.has_analog_l2 = False
+        self.has_analog_r2 = False
+        self.dirty = True
+        self.vds = VirtualDualSense(slot, bridge)
+        self._grab_sources()
+        hide_hidraw(info["hidraw_path"])
+
+    def _grab_sources(self):
+        for path in self.info["event_paths"]:
+            try:
+                dev = evdev.InputDevice(path)
+                dev.grab()
+                name_lower = (dev.name or "").lower()
+                caps = dev.capabilities(absinfo=True)
+                keys = dev.capabilities().get(e.EV_KEY, [])
+                if any(0x120 <= k <= 0x13F for k in keys):
+                    role = "gamepad"
+                    for code, absinfo in caps.get(e.EV_ABS, []):
+                        self.abs_ranges[code] = (absinfo.min, absinfo.max)
+                        if code == e.ABS_Z:
+                            self.has_analog_l2 = True
+                        elif code == e.ABS_RZ:
+                            self.has_analog_r2 = True
+                elif name_lower.endswith("touchpad"):
+                    role = "touchpad"
+                else:
+                    # Motion Sensors / Headset Jack: grab to hide, ignore events
+                    role = "ignore"
+                # Set non-blocking
+                fl = fcntl.fcntl(dev.fd, fcntl.F_GETFL)
+                fcntl.fcntl(dev.fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
+                self.devs.append((dev, role))
+            except OSError as exc:
+                print(f"nx809j-gamepad: grab {path} failed: {exc}", file=sys.stderr)
+
+    def _scale_axis(self, code: int, value: int, default_min: int, default_max: int) -> int:
+        lo, hi = self.abs_ranges.get(code, (default_min, default_max))
+        if hi <= lo:
+            return 128
+        return clamp_u8((value - lo) * 255.0 / (hi - lo))
+
+    def read_dev(self, dev: evdev.InputDevice, role: str) -> bool:
+        """Returns False if the physical device disconnected."""
+        try:
+            for ev in dev.read():
+                if role == "ignore":
+                    continue
+                if role == "touchpad":
+                    if ev.type == e.EV_KEY and ev.code == e.BTN_LEFT:
+                        if ev.value:
+                            self.raw_pressed.add(ev.code)
+                        else:
+                            self.raw_pressed.discard(ev.code)
+                        self.dirty = True
+                    continue
+                # role == "gamepad"
+                if ev.type == e.EV_KEY:
+                    if ev.value:
+                        self.raw_pressed.add(ev.code)
+                    else:
+                        self.raw_pressed.discard(ev.code)
+                    self.dirty = True
+                elif ev.type == e.EV_ABS:
+                    if ev.code == e.ABS_X:
+                        self.lx = self._scale_axis(e.ABS_X, ev.value, 0, 255)
+                        self.dirty = True
+                    elif ev.code == e.ABS_Y:
+                        self.ly = self._scale_axis(e.ABS_Y, ev.value, 0, 255)
+                        self.dirty = True
+                    elif ev.code == e.ABS_RX:
+                        self.rx = self._scale_axis(e.ABS_RX, ev.value, 0, 255)
+                        self.dirty = True
+                    elif ev.code == e.ABS_RY:
+                        self.ry = self._scale_axis(e.ABS_RY, ev.value, 0, 255)
+                        self.dirty = True
+                    elif ev.code == e.ABS_Z:
+                        self.l2 = self._scale_axis(e.ABS_Z, ev.value, 0, 255)
+                        self.dirty = True
+                    elif ev.code == e.ABS_RZ:
+                        self.r2 = self._scale_axis(e.ABS_RZ, ev.value, 0, 255)
+                        self.dirty = True
+                    elif ev.code == e.ABS_HAT0X:
+                        self.hat_x = max(-1, min(1, ev.value))
+                        self.dirty = True
+                    elif ev.code == e.ABS_HAT0Y:
+                        self.hat_y = max(-1, min(1, ev.value))
+                        self.dirty = True
+            return True
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
+
+    def flush(
+        self,
+        remaps: list[tuple[frozenset[int], str]],
+        phone_gyro: bool,
+        shoulder_l1: bool,
+        shoulder_r1: bool,
+    ):
+        active_actions: set[str] = set()
+        suppressed: set[int] = set()
+        for codes, action in remaps:
+            if codes and codes.issubset(self.raw_pressed):
+                active_actions.add(action)
+                suppressed.update(codes)
+
+        effective_keys = self.raw_pressed - suppressed
+
+        # D-pad from hat or digital d-pad buttons
+        hx, hy = self.hat_x, self.hat_y
+        if e.BTN_DPAD_LEFT in effective_keys:
+            hx = -1
+        elif e.BTN_DPAD_RIGHT in effective_keys:
+            hx = 1
+        if e.BTN_DPAD_UP in effective_keys:
+            hy = -1
+        elif e.BTN_DPAD_DOWN in effective_keys:
+            hy = 1
+
+        buttons = [HAT_MAP.get((hx, hy), 8), 0, 0]
+        for code in effective_keys:
+            mapped = EVDEV_TO_DS_BIT.get(code)
+            if mapped is not None:
+                buttons[mapped[0]] |= mapped[1]
+
+        for action in active_actions:
+            for byte_idx, mask in ACTION_TO_DS_BITS.get(action, ()):
+                buttons[byte_idx] |= mask
+
+        if shoulder_l1:
+            buttons[1] |= DS_BTN1_L1
+        if shoulder_r1:
+            buttons[1] |= DS_BTN1_R1
+
+        l2 = self.l2
+        r2 = self.r2
+        if not self.has_analog_l2:
+            l2 = 255 if (buttons[1] & DS_BTN1_L2) else 0
+        elif l2 > 20:
+            buttons[1] |= DS_BTN1_L2
+        if not self.has_analog_r2:
+            r2 = 255 if (buttons[1] & DS_BTN1_R2) else 0
+        elif r2 > 20:
+            buttons[1] |= DS_BTN1_R2
+
+        imu = self.bridge.get_dualsense_imu() if phone_gyro else None
+        self.vds.send_state(
+            self.lx, self.ly, self.rx, self.ry, l2, r2,
+            buttons[0], buttons[1], buttons[2], imu,
+        )
+        self.dirty = False
+
+    def close(self):
+        for dev, _role in self.devs:
+            try:
+                dev.ungrab()
+            except OSError:
+                pass
+            try:
+                dev.close()
+            except OSError:
+                pass
+        self.devs.clear()
+        self.vds.close()
+        restore_hidraw(self.info["hidraw_sys"])
+
+
+# ---------------------------------------------------------------------------
+# Standalone Remapped Controller (Mode B: non-emulated controller with remaps)
+# ---------------------------------------------------------------------------
+class RemappedController:
+    def __init__(self, info: dict):
+        self.info = info
+        self.ctrl_id = info["id"]
+        self.devs: list[tuple[evdev.InputDevice, str]] = []
+        self.raw_pressed: set[int] = set()
+        self.emitted_pressed: set[int] = set()
+        self.uinput: evdev.UInput | None = None
+        self._grab_and_clone()
+
+    def _grab_and_clone(self):
+        all_keys: set[int] = set()
+        for ks in ACTION_TO_EVDEV.values():
+            all_keys.update(ks)
+        all_abs: list = []
+        seen_abs: set[int] = set()
+        for path in self.info["event_paths"]:
+            try:
+                dev = evdev.InputDevice(path)
+                dev.grab()
+                name_lower = (dev.name or "").lower()
+                caps = dev.capabilities(absinfo=True)
+                keys = dev.capabilities().get(e.EV_KEY, [])
+                if any(0x120 <= k <= 0x13F for k in keys):
+                    role = "gamepad"
+                    for k in keys:
+                        all_keys.add(k)
+                    for code, absinfo in caps.get(e.EV_ABS, []):
+                        if code not in seen_abs:
+                            seen_abs.add(code)
+                            all_abs.append((code, absinfo))
+                elif name_lower.endswith("touchpad"):
+                    role = "touchpad"
+                    all_keys.add(e.BTN_LEFT)
+                else:
+                    role = "ignore"
+                fl = fcntl.fcntl(dev.fd, fcntl.F_GETFL)
+                fcntl.fcntl(dev.fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
+                self.devs.append((dev, role))
+            except OSError as exc:
+                print(f"nx809j-gamepad: remap grab {path} failed: {exc}", file=sys.stderr)
+        caps_out = {e.EV_KEY: sorted(all_keys)}
+        if all_abs:
+            caps_out[e.EV_ABS] = all_abs
+        self.uinput = evdev.UInput(
+            caps_out,
+            name=self.info["name"] + " (Remapped)",
+            bustype=e.BUS_VIRTUAL,
+        )
+
+    def read_dev(self, dev: evdev.InputDevice, role: str, remaps: list[tuple[frozenset[int], str]]) -> bool:
+        if self.uinput is None:
+            return False
+        need_syn = False
+        try:
+            for ev in dev.read():
+                if role == "ignore":
+                    continue
+                if role == "touchpad":
+                    if ev.type == e.EV_KEY and ev.code == e.BTN_LEFT:
+                        if ev.value:
+                            self.raw_pressed.add(ev.code)
+                        else:
+                            self.raw_pressed.discard(ev.code)
+                        need_syn = True
+                    continue
+                if ev.type == e.EV_KEY:
+                    if ev.value:
+                        self.raw_pressed.add(ev.code)
+                    else:
+                        self.raw_pressed.discard(ev.code)
+                    need_syn = True
+                elif ev.type == e.EV_ABS:
+                    self.uinput.write(e.EV_ABS, ev.code, ev.value)
+                    need_syn = True
+        except BlockingIOError:
+            pass
+        except OSError:
+            return False
+
+        if need_syn:
+            suppressed: set[int] = set()
+            target_keys: set[int] = set()
+            for codes, action in remaps:
+                if codes and codes.issubset(self.raw_pressed):
+                    suppressed.update(codes)
+                    target_keys.update(ACTION_TO_EVDEV.get(action, ()))
+            desired = (self.raw_pressed - suppressed) | target_keys
+            for k in self.emitted_pressed - desired:
+                self.uinput.write(e.EV_KEY, k, 0)
+            for k in desired - self.emitted_pressed:
+                self.uinput.write(e.EV_KEY, k, 1)
+            self.emitted_pressed = desired
+            self.uinput.syn()
+        return True
+
+    def close(self):
+        for dev, _role in self.devs:
+            try:
+                dev.ungrab()
+            except OSError:
+                pass
+            try:
+                dev.close()
+            except OSError:
+                pass
+        self.devs.clear()
+        if self.uinput is not None:
+            try:
+                self.uinput.close()
+            except OSError:
+                pass
+            self.uinput = None
+
+
+# ---------------------------------------------------------------------------
+# Main daemon loop
+# ---------------------------------------------------------------------------
+class GamepadDaemon:
+    def __init__(self, config_path: Path):
+        self.config_path = config_path
+        self.config_mtime = -1.0
+        self.running = True
+
+        # Parsed settings
+        self.enabled = False
+        self.phone_gyro = True
+        self.rumble_haptics = True
+        self.trigger_role = "separate"
+        self.device_emulate: dict[str, bool] = {}
+        self.remaps_by_id: dict[str, list[tuple[frozenset[int], str]]] = {}
+
+        self.bridge = SensorAndHapticsBridge()
+        self.emulated: dict[str, EmulatedController] = {}
+        self.remapped: dict[str, RemappedController] = {}
+        self.next_slot = 1
+
+        # Optional RedMagic shoulder triggers feed (when trigger_role == "dualsense")
+        self.trigger_dev: evdev.InputDevice | None = None
+        self.shoulder_l1 = False
+        self.shoulder_r1 = False
+
+    def load_config(self) -> bool:
+        try:
+            st = self.config_path.stat()
+            if st.st_mtime == self.config_mtime:
+                return False
+            data = json.loads(self.config_path.read_text())
+            self.config_mtime = st.st_mtime
+        except (OSError, json.JSONDecodeError):
+            return False
+
+        ctrl = data.get("controller", {})
+        self.enabled = bool(ctrl.get("enabled", False))
+        self.phone_gyro = bool(ctrl.get("phone_gyro", True))
+        self.rumble_haptics = bool(ctrl.get("rumble_haptics", True))
+        self.trigger_role = str(ctrl.get("trigger_role", "separate"))
+
+        self.device_emulate = {}
+        for item in ctrl.get("devices", []):
+            cid = item.get("id")
+            if isinstance(cid, str):
+                self.device_emulate[cid] = bool(item.get("emulate", False))
+
+        remaps: dict[str, list[tuple[frozenset[int], str]]] = {}
+        for item in ctrl.get("remaps", []):
+            cid = str(item.get("controller_id", "*"))
+            action = str(item.get("action", ""))
+            codes = item.get("codes", [])
+            if action in ACTION_TO_DS_BITS and isinstance(codes, list) and codes:
+                code_set = frozenset(int(c) for c in codes)
+                remaps.setdefault(cid, []).append((code_set, action))
+        # Sort longest combos first
+        for cid in remaps:
+            remaps[cid].sort(key=lambda pair: -len(pair[0]))
+        self.remaps_by_id = remaps
+
+        for emu in self.emulated.values():
+            emu.vds.rumble_enabled = self.rumble_haptics
+        return True
+
+    def remaps_for(self, ctrl_id: str) -> list[tuple[frozenset[int], str]]:
+        specific = self.remaps_by_id.get(ctrl_id, [])
+        wildcard = self.remaps_by_id.get("*", [])
+        if not wildcard:
+            return specific
+        if not specific:
+            return wildcard
+        merged = specific + wildcard
+        merged.sort(key=lambda pair: -len(pair[0]))
+        return merged
+
+    def should_emulate(self, info: dict) -> bool:
+        if not self.enabled:
+            return False
+        cid = info["id"]
+        if cid in self.device_emulate:
+            return self.device_emulate[cid]
+        return "gamesir" in info["name"].lower()
+
+    def _sync_shoulder_triggers(self):
+        want = self.trigger_role == "dualsense" and bool(self.emulated)
+        if want and self.trigger_dev is None:
+            for path in evdev.list_devices():
+                try:
+                    d = evdev.InputDevice(path)
+                    if d.name == "RedMagic shoulder triggers":
+                        d.grab()
+                        fl = fcntl.fcntl(d.fd, fcntl.F_GETFL)
+                        fcntl.fcntl(d.fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
+                        self.trigger_dev = d
+                        break
+                    d.close()
+                except OSError:
+                    pass
+        elif not want and self.trigger_dev is not None:
+            try:
+                self.trigger_dev.ungrab()
+            except OSError:
+                pass
+            try:
+                self.trigger_dev.close()
+            except OSError:
+                pass
+            self.trigger_dev = None
+            self.shoulder_l1 = False
+            self.shoulder_r1 = False
+
+    def reconcile_devices(self):
+        live = discover_physical_controllers()
+
+        # Remove disconnected or mode-changed emulated controllers
+        for key in list(self.emulated.keys()):
+            if key not in live or not self.should_emulate(live[key]):
+                print(f"nx809j-gamepad: stopping Virtual DualSense for {self.emulated[key].ctrl_id}", flush=True)
+                self.emulated.pop(key).close()
+
+        # Remove disconnected or mode-changed standalone remapped controllers
+        for key in list(self.remapped.keys()):
+            if key not in live or self.should_emulate(live[key]) or not self.remaps_for(live[key]["id"]):
+                print(f"nx809j-gamepad: stopping remapper for {self.remapped[key].ctrl_id}", flush=True)
+                self.remapped.pop(key).close()
+
+        # Start newly needed controllers
+        for key, info in live.items():
+            if self.should_emulate(info):
+                if key not in self.emulated:
+                    try:
+                        emu = EmulatedController(info, self.next_slot, self.bridge)
+                        emu.vds.rumble_enabled = self.rumble_haptics
+                        self.next_slot = (self.next_slot % 250) + 1
+                        self.emulated[key] = emu
+                        print(f"nx809j-gamepad: started Virtual DualSense for {info['id']}", flush=True)
+                    except OSError as exc:
+                        print(f"nx809j-gamepad: failed to create Virtual DualSense for {info['id']}: {exc}", file=sys.stderr)
+            elif self.remaps_for(info["id"]):
+                if key not in self.remapped:
+                    try:
+                        self.remapped[key] = RemappedController(info)
+                        print(f"nx809j-gamepad: started standalone remapper for {info['id']}", flush=True)
+                    except OSError as exc:
+                        print(f"nx809j-gamepad: failed to start remapper for {info['id']}: {exc}", file=sys.stderr)
+
+        self.bridge.set_imu_wanted(bool(self.emulated) and self.phone_gyro)
+        self._sync_shoulder_triggers()
+
+    def run(self):
+        self.load_config()
+        self.reconcile_devices()
+
+        last_scan = time.monotonic()
+        last_imu_flush = time.monotonic()
+
+        while self.running:
+            rlist: list[int] = []
+            fd_map: dict[int, tuple[str, object, object]] = {}
+
+            for key, emu in self.emulated.items():
+                rlist.append(emu.vds.fd)
+                fd_map[emu.vds.fd] = ("uhid", key, emu)
+                for dev, role in emu.devs:
+                    rlist.append(dev.fd)
+                    fd_map[dev.fd] = ("emu_ev", key, (emu, dev, role))
+
+            for key, rem in self.remapped.items():
+                for dev, role in rem.devs:
+                    rlist.append(dev.fd)
+                    fd_map[dev.fd] = ("rem_ev", key, (rem, dev, role))
+
+            if self.trigger_dev is not None:
+                rlist.append(self.trigger_dev.fd)
+                fd_map[self.trigger_dev.fd] = ("trig", "", self.trigger_dev)
+
+            # 4 ms tick (250 Hz) when Virtual DualSense + phone gyro is active,
+            # otherwise 100 ms idle sleep so zero CPU is burned when idle.
+            if self.emulated and self.phone_gyro:
+                timeout = 0.004
+            elif self.emulated or self.remapped:
+                timeout = 0.05
+            else:
+                timeout = 0.5
+
+            try:
+                ready, _, _ = select.select(rlist, [], [], timeout)
+            except InterruptedError:
+                continue
+            except OSError:
+                self.reconcile_devices()
+                continue
+
+            dead_emu: set[str] = set()
+            dead_rem: set[str] = set()
+
+            for fd in ready:
+                kind, key, obj = fd_map[fd]
+                if kind == "uhid":
+                    obj.vds.handle_uhid_events()
+                elif kind == "emu_ev":
+                    emu, dev, role = obj
+                    if not emu.read_dev(dev, role):
+                        dead_emu.add(key)
+                elif kind == "rem_ev":
+                    rem, dev, role = obj
+                    if not rem.read_dev(dev, role, self.remaps_for(rem.ctrl_id)):
+                        dead_rem.add(key)
+                elif kind == "trig":
+                    try:
+                        for ev in obj.read():
+                            if ev.type == e.EV_KEY:
+                                if ev.code == e.BTN_TL:
+                                    self.shoulder_l1 = bool(ev.value)
+                                    for emu in self.emulated.values():
+                                        emu.dirty = True
+                                elif ev.code == e.BTN_TR:
+                                    self.shoulder_r1 = bool(ev.value)
+                                    for emu in self.emulated.values():
+                                        emu.dirty = True
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        self._sync_shoulder_triggers()
+
+            for key in dead_emu:
+                if key in self.emulated:
+                    print(f"nx809j-gamepad: physical controller disconnected ({self.emulated[key].ctrl_id})", flush=True)
+                    self.emulated.pop(key).close()
+            for key in dead_rem:
+                if key in self.remapped:
+                    self.remapped.pop(key).close()
+
+            now = time.monotonic()
+            imu_due = self.phone_gyro and (now - last_imu_flush) >= 0.004
+            if imu_due:
+                last_imu_flush = now
+
+            for emu in self.emulated.values():
+                if emu.dirty or imu_due:
+                    emu.flush(
+                        self.remaps_for(emu.ctrl_id),
+                        self.phone_gyro,
+                        self.shoulder_l1,
+                        self.shoulder_r1,
+                    )
+
+            if (now - last_scan) >= 0.5:
+                last_scan = now
+                self.load_config()
+                self.reconcile_devices()
+
+    def shutdown(self):
+        self.running = False
+        for emu in list(self.emulated.values()):
+            emu.close()
+        self.emulated.clear()
+        for rem in list(self.remapped.values()):
+            rem.close()
+        self.remapped.clear()
+        if self.trigger_dev is not None:
+            try:
+                self.trigger_dev.ungrab()
+                self.trigger_dev.close()
+            except OSError:
+                pass
+            self.trigger_dev = None
+        self.bridge.close()
+
+
+def main() -> int:
+    daemon = GamepadDaemon(find_config_path())
+
+    def _stop(_signum, _frame):
+        daemon.running = False
+
+    def _reload(_signum, _frame):
+        daemon.config_mtime = -1.0
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGHUP, _reload)
+
+    try:
+        daemon.run()
+    finally:
+        daemon.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
