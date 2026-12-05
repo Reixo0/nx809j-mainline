@@ -1,0 +1,309 @@
+#!/usr/bin/python3
+"""Add, list, or remove Droidloom Android apps and Linux apps in Steam shortcuts.vdf.
+
+Examples:
+  nx809j-steam-sync --list-android
+  nx809j-steam-sync --add-android com.example.game
+  nx809j-steam-sync --add-desktop org.dolphin_emu.dolphin-emu.desktop
+  nx809j-steam-sync --list-shortcuts
+  nx809j-steam-sync --remove "Game Name"
+"""
+import argparse
+import os
+import shlex
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+STEAM_USERDATA = Path.home() / ".local/share/Steam/userdata"
+APP_DIRS = [
+    Path.home() / ".local/share/applications",
+    Path("/usr/local/share/applications"),
+    Path("/usr/share/applications"),
+]
+
+
+# --- Binary VDF parser / writer for shortcuts.vdf ---
+
+def _read_cstr(buf: bytes, pos: int):
+    end = buf.index(b"\x00", pos)
+    return buf[pos:end].decode("utf-8", errors="replace"), end + 1
+
+
+def _parse_vdf_map(buf: bytes, pos: int):
+    out = {}
+    while pos < len(buf):
+        tag = buf[pos]
+        pos += 1
+        if tag == 0x08:
+            return out, pos
+        key, pos = _read_cstr(buf, pos)
+        if tag == 0x00:
+            val, pos = _parse_vdf_map(buf, pos)
+        elif tag == 0x01:
+            val, pos = _read_cstr(buf, pos)
+        elif tag == 0x02:
+            val = struct.unpack_from("<I", buf, pos)[0]
+            pos += 4
+        else:
+            raise ValueError(f"unsupported binary VDF tag 0x{tag:02x} at {pos - 1}")
+        out[key] = val
+    return out, pos
+
+
+def read_shortcuts(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    data = path.read_bytes()
+    if not data:
+        return []
+    root, _ = _parse_vdf_map(data, 0)
+    shortcuts = root.get("shortcuts", {})
+    items = []
+    for k in sorted(shortcuts.keys(), key=lambda x: int(x) if x.isdigit() else 999999):
+        items.append(shortcuts[k])
+    return items
+
+
+def _encode_vdf_map(mapping: dict) -> bytes:
+    parts = []
+    for key, val in mapping.items():
+        kb = key.encode("utf-8") + b"\x00"
+        if isinstance(val, dict):
+            parts.append(b"\x00" + kb + _encode_vdf_map(val))
+        elif isinstance(val, str):
+            parts.append(b"\x01" + kb + val.encode("utf-8") + b"\x00")
+        elif isinstance(val, int):
+            parts.append(b"\x02" + kb + struct.pack("<I", val & 0xFFFFFFFF))
+        else:
+            raise TypeError(f"unsupported VDF value type for {key}: {type(val)}")
+    parts.append(b"\x08")
+    return b"".join(parts)
+
+
+def write_shortcuts(path: Path, items: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    numbered = {str(i): item for i, item in enumerate(items)}
+    blob = _encode_vdf_map({"shortcuts": numbered})
+    tmp = path.with_suffix(".vdf.tmp")
+    tmp.write_bytes(blob)
+    tmp.replace(path)
+
+
+def shortcut_appid(exe: str, name: str) -> int:
+    crc = zlib.crc32((exe + name).encode("utf-8")) & 0xFFFFFFFF
+    return crc | 0x80000000
+
+
+def find_shortcuts_paths(steam_uid: str | None) -> list[Path]:
+    if steam_uid:
+        return [STEAM_USERDATA / steam_uid / "config/shortcuts.vdf"]
+    if not STEAM_USERDATA.is_dir():
+        return []
+    dirs = [p for p in STEAM_USERDATA.iterdir() if p.is_dir() and p.name.isdigit() and p.name != "0"]
+    return [d / "config/shortcuts.vdf" for d in sorted(dirs)]
+
+
+# --- Desktop entry helpers ---
+
+def parse_desktop(path: Path) -> dict:
+    entry = {"_path": str(path), "_id": path.name}
+    section = None
+    for line in path.read_text(errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            section = line
+        elif section == "[Desktop Entry]" and "=" in line:
+            k, v = line.split("=", 1)
+            entry.setdefault(k.strip(), v.strip())
+    return entry
+
+
+def android_pkg_from_entry(entry: dict) -> str | None:
+    try:
+        words = shlex.split(entry.get("Exec", ""))
+    except ValueError:
+        return None
+    if words and os.path.basename(words[0]) == "droidloomctl" and "launch" in words:
+        idx = words.index("launch") + 1
+        if idx < len(words):
+            return words[idx]
+    return None
+
+
+def resolve_icon(icon_val: str) -> str:
+    if not icon_val:
+        return ""
+    if os.path.isabs(icon_val) and os.path.isfile(icon_val):
+        return icon_val
+    for base in (
+        Path.home() / ".local/share/icons",
+        Path("/usr/share/icons"),
+        Path("/usr/share/pixmaps"),
+    ):
+        if not base.is_dir():
+            continue
+        for ext in ("png", "svg", "jpg"):
+            matches = list(base.rglob(f"{icon_val}.{ext}"))
+            if matches:
+                return str(matches[0])
+    return ""
+
+
+def list_android_entries() -> list[tuple[str, dict]]:
+    out = []
+    seen = set()
+    for d in APP_DIRS:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.desktop")):
+            entry = parse_desktop(p)
+            pkg = android_pkg_from_entry(entry)
+            if pkg and pkg not in seen:
+                seen.add(pkg)
+                out.append((pkg, entry))
+    return out
+
+
+def find_desktop_entry(desktop_id: str) -> dict | None:
+    if not desktop_id.endswith(".desktop"):
+        desktop_id += ".desktop"
+    for d in APP_DIRS:
+        p = d / desktop_id
+        if p.is_file():
+            return parse_desktop(p)
+    return None
+
+
+def make_shortcut(name: str, exe: str, start_dir: str, launch_opts: str, icon: str, tag: str) -> dict:
+    q_exe = f'"{exe}"' if not exe.startswith('"') else exe
+    q_dir = f'"{start_dir}"' if start_dir and not start_dir.startswith('"') else start_dir
+    return {
+        "appid": shortcut_appid(q_exe, name),
+        "AppName": name,
+        "Exe": q_exe,
+        "StartDir": q_dir,
+        "icon": icon,
+        "ShortcutPath": "",
+        "LaunchOptions": launch_opts,
+        "IsHidden": 0,
+        "AllowDesktopConfig": 1,
+        "AllowOverlay": 1,
+        "OpenVR": 0,
+        "Devkit": 0,
+        "DevkitGameID": "",
+        "DevkitOverrideAppID": 0,
+        "LastPlayTime": 0,
+        "FlatpakAppID": "",
+        "tags": {"0": tag} if tag else {},
+    }
+
+
+def upsert_shortcut(paths: list[Path], sc: dict) -> None:
+    if not paths:
+        print("error: no Steam userdata directory found (log into Steam once first)", file=sys.stderr)
+        sys.exit(1)
+    for path in paths:
+        items = read_shortcuts(path)
+        replaced = False
+        for i, item in enumerate(items):
+            if item.get("AppName") == sc["AppName"] or (
+                item.get("Exe") == sc["Exe"] and item.get("LaunchOptions") == sc["LaunchOptions"]
+            ):
+                items[i] = sc
+                replaced = True
+                break
+        if not replaced:
+            items.append(sc)
+        write_shortcuts(path, items)
+        print(f"{'updated' if replaced else 'added'} '{sc['AppName']}' in {path}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Sync Droidloom Android & Linux apps to Steam")
+    ap.add_argument("--steam-uid", help="Steam userdata numeric ID (default: all logged-in users)")
+    ap.add_argument("--list-android", action="store_true", help="List installed Droidloom Android apps")
+    ap.add_argument("--list-shortcuts", action="store_true", help="List current Steam non-Steam shortcuts")
+    ap.add_argument("--add-android", metavar="PACKAGE", help="Add an Android app by package name")
+    ap.add_argument("--add-desktop", metavar="DESKTOP_ID", help="Add a Linux app by .desktop ID")
+    ap.add_argument("--name", help="Override display name when adding")
+    ap.add_argument("--remove", metavar="NAME", help="Remove a shortcut by AppName or package")
+    args = ap.parse_args()
+
+    paths = find_shortcuts_paths(args.steam_uid)
+
+    if args.list_android:
+        for pkg, entry in list_android_entries():
+            print(f"{pkg}\t{entry.get('Name', pkg)}")
+        return 0
+
+    if args.list_shortcuts:
+        for path in paths:
+            print(f"=== {path} ===")
+            for item in read_shortcuts(path):
+                print(f"  {item.get('AppName')}  exe={item.get('Exe')}  opts={item.get('LaunchOptions')}")
+        return 0
+
+    if args.add_android:
+        matches = {pkg: e for pkg, e in list_android_entries()}
+        entry = matches.get(args.add_android, {})
+        name = args.name or entry.get("Name") or args.add_android
+        icon = resolve_icon(entry.get("Icon", ""))
+        sc = make_shortcut(
+            name=name,
+            exe="/usr/bin/nx809j-launch-android",
+            start_dir="/usr/bin",
+            launch_opts=args.add_android,
+            icon=icon,
+            tag="Android",
+        )
+        upsert_shortcut(paths, sc)
+        print("Restart Steam to see the updated shortcut.")
+        return 0
+
+    if args.add_desktop:
+        entry = find_desktop_entry(args.add_desktop)
+        if not entry:
+            print(f"error: desktop entry not found: {args.add_desktop}", file=sys.stderr)
+            return 1
+        words = [w for w in shlex.split(entry.get("Exec", "")) if not (len(w) == 2 and w.startswith("%"))]
+        if not words:
+            print(f"error: no Exec in {args.add_desktop}", file=sys.stderr)
+            return 1
+        exe = words[0]
+        opts = " ".join(shlex.quote(w) for w in words[1:])
+        name = args.name or entry.get("Name") or args.add_desktop
+        icon = resolve_icon(entry.get("Icon", ""))
+        sc = make_shortcut(
+            name=name,
+            exe=exe,
+            start_dir=str(Path(exe).parent) if os.path.isabs(exe) else "",
+            launch_opts=opts,
+            icon=icon,
+            tag="Linux",
+        )
+        upsert_shortcut(paths, sc)
+        print("Restart Steam to see the updated shortcut.")
+        return 0
+
+    if args.remove:
+        for path in paths:
+            items = read_shortcuts(path)
+            kept = [
+                i for i in items
+                if i.get("AppName") != args.remove and i.get("LaunchOptions") != args.remove
+            ]
+            if len(kept) != len(items):
+                write_shortcuts(path, kept)
+                print(f"removed '{args.remove}' from {path}")
+        return 0
+
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

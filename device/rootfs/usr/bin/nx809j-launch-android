@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""Launch a Droidloom Android app and stay alive until it exits.
+
+Used as a Steam non-Steam shortcut wrapper so Steam tracks the Android game's
+play state and can stop it cleanly when "Stop" is pressed in Steam.
+
+Usage:
+  nx809j-launch-android <android.package.name> [component]
+"""
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DROIDLOOM_SOCK = "/run/droidloom/control.sock"
+STOPPING = False
+
+
+def stop_android_app(package: str) -> None:
+    request = {
+        "command": "application_action",
+        "package": package,
+        "user": 0,
+        "action": "stop",
+    }
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(10)
+            sock.connect(DROIDLOOM_SOCK)
+            sock.sendall(json.dumps(request).encode())
+            sock.shutdown(socket.SHUT_WR)
+            sock.recv(65536)
+    except OSError as exc:
+        print(f"nx809j-launch-android: stop {package}: {exc}", file=sys.stderr)
+
+
+def package_running(package: str) -> bool:
+    target = package.encode()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            cmdline = Path(f"/proc/{entry}/cmdline").read_bytes()
+        except OSError:
+            continue
+        if not cmdline:
+            continue
+        # Android app processes set argv[0] to their package name (or package:process).
+        first = cmdline.split(b"\0", 1)[0]
+        if first == target or first.startswith(target + b":"):
+            return True
+    return False
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("usage: nx809j-launch-android <package> [component]", file=sys.stderr)
+        return 2
+
+    package = sys.argv[1]
+    extra = sys.argv[2:]
+
+    def handle_signal(_signum, _frame):
+        global STOPPING
+        STOPPING = True
+        stop_android_app(package)
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+
+    cmd = ["droidloomctl", "launch", package, *extra]
+    res = subprocess.run(cmd, check=False)
+    if res.returncode != 0:
+        return res.returncode
+
+    # Wait briefly for the Android process to spawn.
+    deadline = time.monotonic() + 15.0
+    seen = False
+    while not STOPPING and time.monotonic() < deadline:
+        if package_running(package):
+            seen = True
+            break
+        time.sleep(0.5)
+
+    if not seen:
+        return 0
+
+    while not STOPPING and package_running(package):
+        time.sleep(1.0)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
