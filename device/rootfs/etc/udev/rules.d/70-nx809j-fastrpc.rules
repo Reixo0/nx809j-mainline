@@ -1,0 +1,3 @@
+# Allow users in the render group to open the Hexagon CDSP FastRPC device and DMA heap
+KERNEL=="fastrpc-cdsp", GROUP="render", MODE="0660"
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="render", MODE="0660"
