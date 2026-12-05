@@ -1,0 +1,39 @@
+From b476776630b2c91855684946dffa0ea905b4256d Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:32:05 +0100
+Subject: [PATCH 328/328] arm64: dts: qcom: kaanapali-nubia-nx809j: haptics f0,
+ trim and clicks
+
+Give the AW86938 its stock resonance (170.0 Hz), this unit's f0 trim and
+the vendor click library.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+index 467f2479fc5d..24977221933d 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+@@ -1765,6 +1765,17 @@ haptics@5a {
+ 		/* Stock aw8693x_bst_vol_default 0x0f */
+ 		awinic,boost-microvolt = <8500000>;
+ 
++		/* Stock f0_pre 0x6a4: the LRA resonates at 170.0 Hz */
++		awinic,f0-decihertz = <1700>;
++		/*
++		 * This unit's f0 calibration, as the stock driver writes it
++		 * before every play (trim_lra 0x11: 17 steps of 0.24 % faster,
++		 * the LRA resonating near 177 Hz).
++		 */
++		awinic,trim-lra = <0x11>;
++		/* The stock clicks (vendor firmware haptic_ram.bin) */
++		firmware-name = "qcom/kaanapali/nubia/nx809j/haptic_ram.bin";
++
+ 		pinctrl-0 = <&vib_int_default>, <&vib_rst_default>;
+ 		pinctrl-names = "default";
+ 	};
+-- 
+2.56.1
+

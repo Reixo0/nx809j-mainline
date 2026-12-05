@@ -98,6 +98,8 @@ cp "$FW_VENDOR/gen80200_zap.mbn" "$STAGE/$DEV/"
 cp "$FW_VENDOR/aw882xx_acf.bin" "$STAGE/$DEV/aw88461_acf.bin"
 # Shoulder triggers' register files
 cp "$FW_VENDOR/aw9620x_reg_0.bin" "$FW_VENDOR/aw9620x_reg_1.bin" "$STAGE/$DEV/"
+# Vibration: the stock haptic driver's clicks (AW86938 SRAM library)
+cp "$FW_VENDOR/haptic_ram.bin" "$STAGE/$DEV/"
 
 # The modem loads these over tqftpserv from next to modem.mbn: its MBN
 # configuration (modem_pr), OEM software (modem_oem) and their manifest

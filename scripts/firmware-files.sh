@@ -62,6 +62,9 @@ done
 echo "qcom/kaanapali/Nubia-NX809J-tplg.bin:$ROOT/out/audio/qcom/kaanapali/Nubia-NX809J-tplg.bin"
 echo "$DEV/aw88461_acf.bin:$ROOT/dump/firmware/vendor_firmware/aw882xx_acf.bin"
 
+# Vibration: the stock haptic driver's clicks (AW86938 SRAM library)
+echo "$DEV/haptic_ram.bin:$ROOT/dump/firmware/vendor_firmware/haptic_ram.bin"
+
 # Shoulder triggers: the AW96205 sensors' register files
 for i in 0 1; do
   echo "$DEV/aw9620x_reg_$i.bin:$ROOT/dump/firmware/vendor_firmware/aw9620x_reg_$i.bin"

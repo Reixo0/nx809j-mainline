@@ -1,0 +1,500 @@
+From ed9e148e79dce80854872c1664b90bf4454eb0d9 Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:32:05 +0100
+Subject: [PATCH 327/328] Input: aw86927 - play the AW86938's stock clicks and
+ f0 sine
+
+Load the vendor SRAM library (firmware-name, default haptic_ram.bin) and
+append a full-scale sine at the LRA's resonance (awinic,f0-decihertz).
+Apply the stock play setup before each effect: the f0 trim
+(awinic,trim-lra), boost for one-shot clicks, no auto-boost or auto-brake,
+bypass with hardware VBAT compensation for loops.
+
+Use input_ff_create instead of ff-memless so the effect length reaches
+the driver: requests under 60 ms play the stock click that matches their
+length as a one-shot, longer ones loop the f0 sine, both scaled by the
+requested level.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/input/misc/aw86927.c | 322 ++++++++++++++++++++++++++++++-----
+ 1 file changed, 276 insertions(+), 46 deletions(-)
+
+diff --git a/drivers/input/misc/aw86927.c b/drivers/input/misc/aw86927.c
+index 1f4fb1039ab7..b76e290f0ce5 100644
+--- a/drivers/input/misc/aw86927.c
++++ b/drivers/input/misc/aw86927.c
+@@ -10,6 +10,8 @@
+ #include <linux/bitfield.h>
+ #include <linux/bits.h>
+ #include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/fixp-arith.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
+ #include <linux/interrupt.h>
+@@ -19,6 +21,7 @@
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/types.h>
++#include <linux/unaligned.h>
+ 
+ #define AW86927_RSTCFG_REG			0x00
+ #define AW86927_RSTCFG_SOFTRST			0xaa
+@@ -48,6 +51,7 @@
+ #define AW86938_PLAYCFG1_REG			0x06
+ #define AW86938_PLAYCFG1_BST_MODE_MASK		GENMASK(5, 5)
+ #define AW86938_PLAYCFG1_BST_MODE_BYPASS	0
++#define AW86938_PLAYCFG1_BST_MODE_BOOST		1
+ #define AW86938_PLAYCFG1_BST_VOUT_VREFSET_MASK	GENMASK(4, 0)
+ #define AW86938_PLAYCFG1_BST_7000MV		0x11
+ #define AW86938_BST_MIN_UV			6000000
+@@ -137,6 +141,13 @@
+ #define AW86927_VBATCTRL_REG			0x4c
+ #define AW86927_VBATCTRL_VBAT_MODE_MASK		GENMASK(6, 6)
+ #define AW86927_VBATCTRL_VBAT_MODE_SW		0
++#define AW86927_VBATCTRL_VBAT_MODE_HW		1
++
++#define AW86927_PLAYCFG3_BRK_EN_MASK		GENMASK(2, 2)
++
++/* AW86938: the LRA trim, an f0 calibration of the playback clock */
++#define AW86938_TRIMCFG5_REG			0x5d
++#define AW86938_TRIMCFG5_TRIM_LRA_MASK		GENMASK(6, 0)
+ 
+ #define AW86927_DETCFG1_REG			0x4d
+ #define AW86927_DETCFG1_DET_GO_MASK		GENMASK(1, 0)
+@@ -194,6 +205,7 @@ enum aw86927_model {
+ struct aw86927_data {
+ 	enum aw86927_model model;
+ 	struct work_struct play_work;
++	struct delayed_work stop_work;
+ 	struct device *dev;
+ 	struct input_dev *input_dev;
+ 	struct i2c_client *client;
+@@ -201,8 +213,27 @@ struct aw86927_data {
+ 	struct gpio_desc *reset_gpio;
+ 	u16 level;
+ 	u8 boost;
++	/* The rumble's length, for choosing a stock click */
++	u16 length;
++	/* SRAM wave played for long rumbles; the stock clicks are 1..clicks */
++	u8 sine_index;
++	u8 clicks;
++	/* A click is playing out on its own: a stop does not cut it */
++	bool oneshot;
++	/* The LRA's resonance in 0.1 Hz ("awinic,f0-decihertz", stock f0_pre) */
++	u32 f0;
++	/* The unit's f0 calibration ("awinic,trim-lra"), -1 for none */
++	int trim;
+ };
+ 
++static int trim_lra = -1;
++module_param(trim_lra, int, 0444);
++MODULE_PARM_DESC(trim_lra, "AW86938 LRA trim (f0 calibration), overriding the device tree");
++
++static unsigned int f0_decihertz;
++module_param(f0_decihertz, uint, 0444);
++MODULE_PARM_DESC(f0_decihertz, "LRA resonance in 0.1 Hz, overriding the device tree");
++
+ static const struct regmap_config aw86927_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+@@ -227,21 +258,6 @@ static const u8 aw86927_waveform[] = {
+ 	0xe1, 0xe6, 0xeb, 0xf0, 0xf5, 0xfb
+ };
+ 
+-struct aw86927_sram_waveform_header {
+-	u8 version;
+-	__be16 start_address;
+-	__be16 end_address;
+-} __packed;
+-
+-static const struct aw86927_sram_waveform_header sram_waveform_header = {
+-	.version = 0x01,
+-	.start_address = cpu_to_be16(AW86927_RAM_BASE_ADDR +
+-			sizeof(struct aw86927_sram_waveform_header)),
+-	.end_address = cpu_to_be16(AW86927_RAM_BASE_ADDR +
+-			sizeof(struct aw86927_sram_waveform_header) +
+-			ARRAY_SIZE(aw86927_waveform) - 1),
+-};
+-
+ static int aw86927_wait_enter_standby(struct aw86927_data *haptics)
+ {
+ 	unsigned int reg_val;
+@@ -336,27 +352,94 @@ static int aw86927_stop(struct aw86927_data *haptics)
+ 	return 0;
+ }
+ 
+-static int aw86927_haptics_play(struct input_dev *dev, void *data, struct ff_effect *effect)
++/*
++ * A force feedback device of its own rather than ff-memless: the memless
++ * layer hands the driver a combined effect without its length, and the
++ * length chooses the stock click.
++ */
++static int aw86927_ff_upload(struct input_dev *dev, struct ff_effect *effect,
++			     struct ff_effect *old)
+ {
+-	struct aw86927_data *haptics = input_get_drvdata(dev);
+-	int level;
++	return effect->type == FF_RUMBLE ? 0 : -EINVAL;
++}
+ 
+-	level = effect->u.rumble.strong_magnitude;
+-	if (!level)
+-		level = effect->u.rumble.weak_magnitude;
++static int aw86927_ff_playback(struct input_dev *dev, int effect_id, int value)
++{
++	struct aw86927_data *haptics = input_get_drvdata(dev);
++	struct ff_effect *effect = &dev->ff->effects[effect_id];
++	int level = 0;
+ 
+-	/* If level does not change, don't restart playback */
+-	if (haptics->level == level)
+-		return 0;
++	if (value) {
++		level = effect->u.rumble.strong_magnitude;
++		if (!level)
++			level = effect->u.rumble.weak_magnitude;
++	}
+ 
++	cancel_delayed_work(&haptics->stop_work);
+ 	haptics->level = level;
+-
++	haptics->length = level ? effect->replay.length : 0;
+ 	schedule_work(&haptics->play_work);
++	/* A rumble ends by itself after its length (0: until stopped) */
++	if (level && effect->replay.length)
++		schedule_delayed_work(&haptics->stop_work,
++				      msecs_to_jiffies(effect->replay.length));
+ 
+ 	return 0;
+ }
+ 
+-static int aw86927_play_sine(struct aw86927_data *haptics)
++static void aw86927_stop_work(struct work_struct *work)
++{
++	struct aw86927_data *haptics =
++		container_of(to_delayed_work(work), struct aw86927_data, stop_work);
++
++	haptics->level = 0;
++	schedule_work(&haptics->play_work);
++}
++
++/*
++ * As the stock haptic_hv driver plays RAM waves on the AW8693x: the trim
++ * first, no auto boost and no auto brake (the waves brake themselves);
++ * a single wave through the boost converter with software battery
++ * compensation, a loop from the battery with the hardware's.
++ */
++static int aw86938_play_config(struct aw86927_data *haptics, bool loop)
++{
++	int err;
++
++	if (haptics->trim >= 0) {
++		err = regmap_update_bits(haptics->regmap, AW86938_TRIMCFG5_REG,
++					 AW86938_TRIMCFG5_TRIM_LRA_MASK,
++					 FIELD_PREP(AW86938_TRIMCFG5_TRIM_LRA_MASK,
++						    haptics->trim));
++		if (err)
++			return err;
++	}
++
++	err = regmap_update_bits(haptics->regmap, AW86927_PLAYCFG3_REG,
++				 AW86927_PLAYCFG3_AUTO_BST_MASK |
++					AW86927_PLAYCFG3_BRK_EN_MASK,
++				 FIELD_PREP(AW86927_PLAYCFG3_AUTO_BST_MASK,
++					    AW86927_PLAYCFG3_AUTO_BST_DISABLE));
++	if (err)
++		return err;
++
++	err = regmap_update_bits(haptics->regmap, AW86938_PLAYCFG1_REG,
++				 AW86938_PLAYCFG1_BST_MODE_MASK,
++				 FIELD_PREP(AW86938_PLAYCFG1_BST_MODE_MASK,
++					    loop ? AW86938_PLAYCFG1_BST_MODE_BYPASS :
++						   AW86938_PLAYCFG1_BST_MODE_BOOST));
++	if (err)
++		return err;
++
++	return regmap_update_bits(haptics->regmap, AW86927_VBATCTRL_REG,
++				  AW86927_VBATCTRL_VBAT_MODE_MASK,
++				  FIELD_PREP(AW86927_VBATCTRL_VBAT_MODE_MASK,
++					     loop ? AW86927_VBATCTRL_VBAT_MODE_HW :
++						    AW86927_VBATCTRL_VBAT_MODE_SW));
++}
++
++static int aw86927_play_wave(struct aw86927_data *haptics, u8 index, bool loop,
++			     u8 gain)
+ {
+ 	int err;
+ 
+@@ -368,17 +451,20 @@ static int aw86927_play_sine(struct aw86927_data *haptics)
+ 	if (err)
+ 		return err;
+ 
+-	err = regmap_update_bits(haptics->regmap, AW86927_PLAYCFG3_REG,
+-				 AW86927_PLAYCFG3_AUTO_BST_MASK,
+-				 FIELD_PREP(AW86927_PLAYCFG3_AUTO_BST_MASK,
+-					    AW86927_PLAYCFG3_AUTO_BST_ENABLE));
++	if (haptics->model == AW86938)
++		err = aw86938_play_config(haptics, loop);
++	else
++		err = regmap_update_bits(haptics->regmap, AW86927_PLAYCFG3_REG,
++					 AW86927_PLAYCFG3_AUTO_BST_MASK,
++					 FIELD_PREP(AW86927_PLAYCFG3_AUTO_BST_MASK,
++						    AW86927_PLAYCFG3_AUTO_BST_ENABLE));
+ 	if (err)
+ 		return err;
+ 
+ 	/* Set waveseq 1 to the first wave */
+ 	err = regmap_update_bits(haptics->regmap, AW86927_WAVCFG1_REG,
+ 				 AW86927_WAVCFG1_WAVSEQ1_MASK,
+-				 FIELD_PREP(AW86927_WAVCFG1_WAVSEQ1_MASK, 1));
++				 FIELD_PREP(AW86927_WAVCFG1_WAVSEQ1_MASK, index));
+ 	if (err)
+ 		return err;
+ 
+@@ -393,11 +479,11 @@ static int aw86927_play_sine(struct aw86927_data *haptics)
+ 				 AW86927_WAVCFG9_REG,
+ 				 AW86927_WAVCFG9_SEQ1LOOP_MASK,
+ 				 FIELD_PREP(AW86927_WAVCFG9_SEQ1LOOP_MASK,
+-					    AW86927_WAVCFG9_SEQ1LOOP_INFINITELY));
++					    loop ? AW86927_WAVCFG9_SEQ1LOOP_INFINITELY : 0));
+ 	if (err)
+ 		return err;
+ 
+-	err = regmap_write(haptics->regmap, AW86927_PLAYCFG2_REG, haptics->level * 0x80 / 0xffff);
++	err = regmap_write(haptics->regmap, AW86927_PLAYCFG2_REG, gain);
+ 	if (err)
+ 		return err;
+ 
+@@ -415,7 +501,9 @@ static void aw86927_close(struct input_dev *input)
+ 	struct device *dev = &haptics->client->dev;
+ 	int err;
+ 
++	cancel_delayed_work_sync(&haptics->stop_work);
+ 	cancel_work_sync(&haptics->play_work);
++	haptics->oneshot = false;
+ 
+ 	err = aw86927_stop(haptics);
+ 	if (err)
+@@ -429,10 +517,32 @@ static void aw86927_haptics_play_work(struct work_struct *work)
+ 	struct device *dev = &haptics->client->dev;
+ 	int err;
+ 
+-	if (haptics->level)
+-		err = aw86927_play_sine(haptics);
+-	else
++	if (haptics->level && haptics->clicks && haptics->length < 60) {
++		/*
++		 * The stock driver's choice by length (aw8693x_duration_time
++		 * 20, 30, 60 ms): the shortest click under 20 ms, the strongest
++		 * up to 60 ms; it plays out whole and brakes itself.
++		 */
++		u8 index = haptics->length < 20 ? 3 : haptics->length < 30 ? 2 : 1;
++
++		/*
++		 * Full magnitude is the stock HAL's gain, 0x80; less plays the
++		 * click softer, as Android scales primitives (drag textures).
++		 */
++		haptics->oneshot = true;
++		err = aw86927_play_wave(haptics, min(index, haptics->clicks), false,
++					max(1, haptics->level * 0x80 / 0xffff));
++	} else if (haptics->level) {
++		/* The stock loop is its wave 4, one cycle at f0; else the sine */
++		haptics->oneshot = false;
++		err = aw86927_play_wave(haptics,
++					haptics->clicks >= 4 ? 4 : haptics->sine_index,
++					true, haptics->level * 0x80 / 0xffff);
++	} else if (haptics->oneshot) {
++		err = 0;
++	} else {
+ 		err = aw86927_stop(haptics);
++	}
+ 
+ 	if (err)
+ 		dev_err(dev, "Failed to execute work command: %d\n", err);
+@@ -617,6 +727,118 @@ static int aw86927_haptic_init(struct aw86927_data *haptics)
+ 	return 0;
+ }
+ 
++/*
++ * The stock wave library (haptic_ram.bin from the vendor firmware): a
++ * big-endian sum of the bytes after it, the SRAM base address, then the
++ * SRAM image itself (version, a start/end address pair per wave, the
++ * waves). Returns the number of waves, or 0 if it is unusable.
++ */
++static unsigned int aw86927_stock_waves(const struct firmware *fw)
++{
++	unsigned int sum = 0, first;
++	size_t i;
++
++	if (!fw || fw->size < 9)
++		return 0;
++	for (i = 2; i < fw->size; i++)
++		sum += fw->data[i];
++	if ((sum & 0xffff) != get_unaligned_be16(fw->data) ||
++	    get_unaligned_be16(fw->data + 2) != AW86927_RAM_BASE_ADDR)
++		return 0;
++	first = get_unaligned_be16(fw->data + 5);
++	if (first <= AW86927_RAM_BASE_ADDR + 1 ||
++	    first - AW86927_RAM_BASE_ADDR + 4 > fw->size)
++		return 0;
++	return (first - AW86927_RAM_BASE_ADDR - 1) / 4;
++}
++
++/*
++ * SRAM: the stock clicks, if the library loads, then one cycle of a full
++ * scale sine at the LRA's resonance for rumbles of any length. Without
++ * the library only the sine, at the Fairphone's table when no resonance is
++ * known.
++ */
++static int aw86927_write_waves(struct aw86927_data *haptics)
++{
++	const struct firmware *fw = NULL;
++	const char *name = "haptic_ram.bin";
++	unsigned int clicks, period, i, header, addr;
++	u8 *image, *wave;
++	size_t stock_bytes = 0, size;
++	int err;
++
++	device_property_read_string(haptics->dev, "firmware-name", &name);
++	if (request_firmware(&fw, name, haptics->dev))
++		fw = NULL;
++	clicks = aw86927_stock_waves(fw);
++	if (fw && !clicks)
++		dev_warn(haptics->dev, "%s unusable, sine only\n", name);
++
++	/* One cycle at 24 kHz; 141 samples for 170 Hz */
++	period = haptics->f0 ? DIV_ROUND_CLOSEST(240000, haptics->f0) :
++		 ARRAY_SIZE(aw86927_waveform);
++	if (period < 32 || period > 480)
++		period = ARRAY_SIZE(aw86927_waveform);
++
++	header = 1 + 4 * (clicks + 1);
++	if (clicks) {
++		unsigned int first = get_unaligned_be16(fw->data + 5);
++		unsigned int last = get_unaligned_be16(fw->data + 5 + 4 * clicks - 2);
++
++		stock_bytes = last - first + 1;
++		if (first - AW86927_RAM_BASE_ADDR + 4 + stock_bytes > fw->size) {
++			clicks = 0;
++			stock_bytes = 0;
++			header = 5;
++		}
++	}
++	size = header + stock_bytes + period;
++	image = kzalloc(size, GFP_KERNEL);
++	if (!image) {
++		release_firmware(fw);
++		return -ENOMEM;
++	}
++
++	image[0] = 0x01;
++	addr = AW86927_RAM_BASE_ADDR + header;
++	for (i = 0; i < clicks; i++) {
++		unsigned int start = get_unaligned_be16(fw->data + 5 + 4 * i);
++		unsigned int end = get_unaligned_be16(fw->data + 7 + 4 * i);
++		unsigned int first = get_unaligned_be16(fw->data + 5);
++
++		put_unaligned_be16(addr + start - first, image + 1 + 4 * i);
++		put_unaligned_be16(addr + end - first, image + 3 + 4 * i);
++	}
++	if (clicks)
++		memcpy(image + header,
++		       fw->data + 4 + get_unaligned_be16(fw->data + 5) - AW86927_RAM_BASE_ADDR,
++		       stock_bytes);
++	release_firmware(fw);
++
++	wave = image + header + stock_bytes;
++	if (period == ARRAY_SIZE(aw86927_waveform)) {
++		memcpy(wave, aw86927_waveform, period);
++	} else {
++		/* 127 * sin(2 pi i / period), two's complement */
++		for (i = 0; i < period; i++)
++			wave[i] = (u8)(s8)(fixp_sin32_rad(i, period) / (1 << 24));
++	}
++	addr += stock_bytes;
++	put_unaligned_be16(addr, image + 1 + 4 * clicks);
++	put_unaligned_be16(addr + period - 1, image + 3 + 4 * clicks);
++
++	err = regmap_noinc_write(haptics->regmap, AW86927_RAMDATA_REG, image, size);
++	kfree(image);
++	if (err)
++		return err;
++
++	haptics->clicks = clicks;
++	haptics->sine_index = clicks + 1;
++	dev_info(haptics->dev, "%u stock clicks, sine %u samples (%u.%u Hz)\n",
++		 clicks, period, 240000 / period / 10, 240000 / period % 10);
++	return 0;
++}
++
+ static int aw86927_ram_init(struct aw86927_data *haptics)
+ {
+ 	int err;
+@@ -657,15 +879,7 @@ static int aw86927_ram_init(struct aw86927_data *haptics)
+ 	if (err)
+ 		return err;
+ 
+-	/* Write waveform header to SRAM */
+-	err = regmap_noinc_write(haptics->regmap, AW86927_RAMDATA_REG,
+-				 &sram_waveform_header, sizeof(sram_waveform_header));
+-	if (err)
+-		return err;
+-
+-	/* Write waveform to SRAM */
+-	err = regmap_noinc_write(haptics->regmap, AW86927_RAMDATA_REG,
+-				 aw86927_waveform, ARRAY_SIZE(aw86927_waveform));
++	err = aw86927_write_waves(haptics);
+ 	if (err)
+ 		return err;
+ 
+@@ -843,6 +1057,18 @@ static int aw86927_probe(struct i2c_client *client)
+ 	if (err)
+ 		return err;
+ 
++	device_property_read_u32(haptics->dev, "awinic,f0-decihertz", &haptics->f0);
++	{
++		u32 trim;
++
++		haptics->trim = device_property_read_u32(haptics->dev, "awinic,trim-lra",
++							 &trim) ? -1 : trim & 0x7f;
++		if (trim_lra >= 0)
++			haptics->trim = trim_lra & 0x7f;
++	}
++	if (f0_decihertz)
++		haptics->f0 = f0_decihertz;
++
+ 	/* IRQ config */
+ 	err = regmap_write(haptics->regmap, AW86927_SYSCTRL4_REG,
+ 			   FIELD_PREP(AW86927_SYSCTRL4_INT_MODE_MASK,
+@@ -866,6 +1092,7 @@ static int aw86927_probe(struct i2c_client *client)
+ 		return dev_err_probe(haptics->dev, err, "Failed to request threaded irq\n");
+ 
+ 	INIT_WORK(&haptics->play_work, aw86927_haptics_play_work);
++	INIT_DELAYED_WORK(&haptics->stop_work, aw86927_stop_work);
+ 
+ 	haptics->input_dev->name = "aw86927-haptics";
+ 	haptics->input_dev->close = aw86927_close;
+@@ -873,9 +1100,11 @@ static int aw86927_probe(struct i2c_client *client)
+ 	input_set_drvdata(haptics->input_dev, haptics);
+ 	input_set_capability(haptics->input_dev, EV_FF, FF_RUMBLE);
+ 
+-	err = input_ff_create_memless(haptics->input_dev, NULL, aw86927_haptics_play);
++	err = input_ff_create(haptics->input_dev, 16);
+ 	if (err)
+ 		return dev_err_probe(haptics->dev, err, "Failed to create FF dev\n");
++	haptics->input_dev->ff->upload = aw86927_ff_upload;
++	haptics->input_dev->ff->playback = aw86927_ff_playback;
+ 
+ 	/* Set up registers */
+ 	err = aw86927_play_mode(haptics, AW86927_STANDBY_MODE);
+@@ -918,4 +1147,5 @@ module_i2c_driver(aw86927_driver);
+ 
+ MODULE_AUTHOR("Griffin Kroah-Hartman <griffin.kroah@fairphone.com>");
+ MODULE_DESCRIPTION("AWINIC AW86927 LRA Haptic Driver");
++MODULE_FIRMWARE("haptic_ram.bin");
+ MODULE_LICENSE("GPL");
+-- 
+2.56.1
+
