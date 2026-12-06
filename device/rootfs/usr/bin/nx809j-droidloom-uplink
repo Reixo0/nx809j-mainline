@@ -32,8 +32,11 @@ import time
 STATE_DIR = "/run/nx809j-droidloom-links"
 HOLD = os.path.join(STATE_DIR, "held")
 LOCK = os.path.join(STATE_DIR, ".lock")
-# Routing table and rule priority per role
+# Routing table and rule priority per role. Priorities sit below
+# NetworkManager's WireGuard/VPN rules (~31xxx) so Android traffic follows an
+# active VPN, while still sitting above table main (32766) when no VPN is up.
 TABLES = {"wifi": 17701, "mobile": 17702}
+PRIOS = {"wifi": 32760, "mobile": 32761}
 # Events closer together than this share one sync; a sync never waits longer
 QUIET = 1.0
 SETTLE_MAX = 3.0
@@ -134,12 +137,16 @@ def empty_table(table):
        "table", str(table))
 
 
-def ensure_rule(link, table):
+def ensure_rule(link, table, prio):
+    # Remove any legacy rule at priority == table (older versions).
     for rule in ip_json("rule", "show", "priority", str(table)):
         if rule.get("iif") == link and str(rule.get("table")) == str(table):
+            ip("rule", "del", "priority", str(table))
+    for rule in ip_json("rule", "show", "priority", str(prio)):
+        if rule.get("iif") == link and str(rule.get("table")) == str(table):
             return
-    ip("rule", "del", "priority", str(table))
-    ip("rule", "add", "iif", link, "lookup", str(table), "priority", str(table))
+    ip("rule", "del", "priority", str(prio))
+    ip("rule", "add", "iif", link, "lookup", str(table), "priority", str(prio))
 
 
 def ifindex(link):
@@ -176,7 +183,7 @@ def sync():
     chosen = uplinks(roles)
     for role, link in roles.items():
         table = TABLES[role]
-        ensure_rule(link, table)
+        ensure_rule(link, table, PRIOS[role])
         up = chosen.get(role)
         if up:
             fill_table(table, up[0])
