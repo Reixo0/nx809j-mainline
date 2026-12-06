@@ -773,7 +773,9 @@ def discover_physical_controllers() -> dict[str, dict]:
 
 def hide_hidraw(hidraw_path: str):
     try:
-        os.chmod(hidraw_path, 0o600)
+        st = os.stat(hidraw_path)
+        if (st.st_mode & 0o077) != 0:
+            os.chmod(hidraw_path, 0o600)
     except OSError:
         pass
 
@@ -1244,6 +1246,8 @@ class GamepadDaemon:
                         print(f"nx809j-gamepad: failed to start remapper for {info['id']}: {exc}", file=sys.stderr)
 
         self.bridge.set_imu_wanted(bool(self.emulated) and self.phone_gyro)
+        for emu in self.emulated.values():
+            hide_hidraw(emu.info["hidraw_path"])
         self._sync_shoulder_triggers()
 
     def run(self):
