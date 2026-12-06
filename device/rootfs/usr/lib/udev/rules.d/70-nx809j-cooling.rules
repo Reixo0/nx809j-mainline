@@ -1,0 +1,4 @@
+# The fan and liquid cooling pump on/off switches (pwm1_enable: 0 off,
+# 1 thermal auto), for Denial's Quick Settings tiles. Speeds stay root's:
+# the thermal zones (and later Game Mode) set them.
+SUBSYSTEM=="hwmon", ATTR{name}=="pwmfan|awp1921", ACTION=="add|change", RUN+="/bin/sh -c 'chgrp video /sys%p/pwm1_enable && chmod g+w /sys%p/pwm1_enable; true'"
