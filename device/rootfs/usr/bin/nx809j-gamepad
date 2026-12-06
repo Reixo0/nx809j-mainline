@@ -461,23 +461,21 @@ class SensorAndHapticsBridge:
         self._GLib.idle_add(self._haptic_vibrate, min(1.0, max(0.05, amp)))
 
     def _haptic_vibrate(self, intensity: float):
-        if self._rumble_effect_id > 0:
-            self._haptic_cancel()
         try:
             res = self._conn.call_sync(
                 "org.hapticd",
                 "/org/hapticd/Haptics",
                 "org.hapticd.Haptics1",
                 "Vibrate",
-                self._GLib.Variant("(sud)", ("", 5000, float(intensity))),
+                self._GLib.Variant("(sud)", ("", 1000, float(intensity))),
                 None,
                 self._Gio.DBusCallFlags.NONE,
                 200,
                 None,
             )
             self._rumble_effect_id = int(res.unpack()[0])
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"nx809j-gamepad: hapticd Vibrate failed: {exc}", file=sys.stderr, flush=True)
         return False
 
     def _haptic_cancel(self):
@@ -497,8 +495,8 @@ class SensorAndHapticsBridge:
                 200,
                 None,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"nx809j-gamepad: hapticd Cancel failed: {exc}", file=sys.stderr, flush=True)
         return False
 
     def close(self):
@@ -614,11 +612,14 @@ class VirtualDualSense:
                 if len(raw) >= 4 + UHID_DATA_MAX + 3:
                     size, _rtype = struct.unpack_from("<HB", raw, 4 + UHID_DATA_MAX)
                     data = raw[4 : 4 + min(size, UHID_DATA_MAX)]
+                    has_rumble = (data[1] & 0x03) != 0 or (
+                        len(data) >= 41 and (data[40] & 0x04) != 0
+                    )
                     if (
                         self.rumble_enabled
                         and len(data) >= 5
                         and data[0] == DS_OUTPUT_REPORT_USB
-                        and (data[1] & 0x03) != 0
+                        and has_rumble
                     ):
                         motor_right = data[3]
                         motor_left = data[4]
