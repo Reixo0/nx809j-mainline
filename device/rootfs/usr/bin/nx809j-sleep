@@ -582,6 +582,10 @@ WIFI_FAULT = re.compile(
     r"ath12k.*(failed to wakeup from wow|firmware does not answer"
     r"|wmi command \d+ timeout)|qcom-pcie.*failed to resume"
     r"|Hardware became unavailable upon resume")
+# The driver's own recovery gave up: reload at once instead of waiting
+WIFI_RECOVERY_FAILED = re.compile(
+    r"ath12k.*(failed to reconfigure driver on crash recovery"
+    r"|failed to init DP)")
 # After a Wi-Fi fault: Wi-Fi counts as working again once no fault message
 # came for WIFI_FAULT_QUIET and it is connected or can scan (checked every
 # WIFI_HEALTH_EVERY); the driver is reloaded when the driver's own recovery
@@ -590,13 +594,18 @@ WIFI_FAULT_QUIET = 10
 WIFI_HEALTH_EVERY = 5
 WIFI_RELOAD_AFTER = 60
 WIFI_RELOAD_EVERY = 300
+WIFI_UNLOAD_TIMEOUT = 180
 WIFI_MODULES = ["ath12k_wifi7", "ath12k"]
+WIFI_PCI_DEV = "0000:01:00.0"
+WIFI_PWRSEQ_DEV = "1c00000.pcie:pcie@0:wifi@0"
+WIFI_PWRSEQ_DRV = "/sys/bus/platform/drivers/pci-pwrctrl-pwrseq"
 
 _kmsg = None
 _wifi_fault = None      # monotonic time of the first fault message
 _wifi_fault_last = None
 _wifi_health_at = 0
 _wifi_reload_at = None
+_wifi_stuck = False     # the driver could not be unloaded: only a reboot helps
 
 
 def kernel_messages():
@@ -638,30 +647,85 @@ def wifi_healthy():
                           capture_output=True).returncode == 0
 
 
-def wifi_reload():
-    """Reload the Wi-Fi driver, which powers the chip off and on."""
+def _sysfs_write(path, value):
+    try:
+        with open(path, "w") as f:
+            f.write(value)
+        return True
+    except OSError as e:
+        log(f"sysfs write {path} failed: {e}")
+        return False
+
+
+def wifi_power_cycle():
+    """Cold power-cycle the Wi-Fi chip via PCI remove + pci-pwrctrl-pwrseq
+    (toggles wlan-en / PMU) + PCI rescan while ath12k is unloaded."""
+    log("power-cycling Wi-Fi chip via pci-pwrctrl-pwrseq")
+    pci_remove = f"/sys/bus/pci/devices/{WIFI_PCI_DEV}/remove"
+    if os.path.exists(pci_remove):
+        _sysfs_write(pci_remove, "1")
+        time.sleep(0.5)
+    if os.path.exists(f"{WIFI_PWRSEQ_DRV}/{WIFI_PWRSEQ_DEV}"):
+        _sysfs_write(f"{WIFI_PWRSEQ_DRV}/unbind", WIFI_PWRSEQ_DEV)
+        time.sleep(1.0)
+    _sysfs_write(f"{WIFI_PWRSEQ_DRV}/bind", WIFI_PWRSEQ_DEV)
+    time.sleep(1.0)
+    _sysfs_write("/sys/bus/pci/rescan", "1")
+    time.sleep(1.0)
+
+
+def wifi_reload(power_cycle=False):
+    """Reload the Wi-Fi driver, power-cycling the chip via pci-pwrctrl-pwrseq
+    when requested or when unloading stalled on a wedged MHI reset. False when
+    the driver could not be unloaded (it stays stuck until a reboot)."""
     log("Wi-Fi still broken: reloading the driver")
-    for args in (["modprobe", "-r", *WIFI_MODULES], ["modprobe", WIFI_MODULES[0]]):
-        try:
-            r = subprocess.run(args, capture_output=True, text=True, timeout=60)
-        except subprocess.TimeoutExpired:
-            log(f"{' '.join(args)} did not finish")
-            return
-        if r.returncode:
-            log(f"{' '.join(args)} failed: {r.stderr.strip()}")
-            return
+    t0 = time.monotonic()
+    unload_args = ["modprobe", "-r", *WIFI_MODULES]
+    try:
+        r = subprocess.run(unload_args, capture_output=True, text=True,
+                           timeout=WIFI_UNLOAD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        log(f"{' '.join(unload_args)} did not finish")
+        return False
+    if r.returncode:
+        log(f"{' '.join(unload_args)} failed: {r.stderr.strip()}")
+        return False
+    # If unload took > 30 s, MHI reset timed out on a wedged chip: cold
+    # power-cycle it before reloading the driver.
+    if power_cycle or (time.monotonic() - t0) > 30:
+        wifi_power_cycle()
+    load_args = ["modprobe", WIFI_MODULES[0]]
+    try:
+        r = subprocess.run(load_args, capture_output=True, text=True,
+                           timeout=60)
+    except subprocess.TimeoutExpired:
+        log(f"{' '.join(load_args)} did not finish")
+        return True
+    if r.returncode:
+        log(f"{' '.join(load_args)} failed: {r.stderr.strip()}")
+    return True
+
+
+_wifi_reloads = 0
 
 
 def wifi_fault():
     """Why Wi-Fi keeps the phone up after a fault, or None."""
     global _wifi_fault, _wifi_fault_last, _wifi_health_at, _wifi_reload_at
+    global _wifi_stuck, _wifi_reloads
     now = time.monotonic()
     for msg in kernel_messages():
-        if WIFI_FAULT.search(msg):
+        if _wifi_stuck:
+            continue
+        failed = WIFI_RECOVERY_FAILED.search(msg)
+        if failed or WIFI_FAULT.search(msg):
             if _wifi_fault is None:
                 log(f"Wi-Fi fault, staying awake until it works: {msg.strip()}")
                 _wifi_fault = now
                 _wifi_reload_at = now + WIFI_RELOAD_AFTER
+                _wifi_reloads = 0
+            if failed:
+                _wifi_reload_at = now
             _wifi_fault_last = now
     if _wifi_fault is None:
         return None
@@ -670,10 +734,17 @@ def wifi_fault():
         if wifi_healthy():
             log(f"Wi-Fi works again after {now - _wifi_fault:.0f} s")
             _wifi_fault = None
+            _wifi_reloads = 0
             return None
     if now >= _wifi_reload_at:
         _wifi_reload_at = now + WIFI_RELOAD_EVERY
-        wifi_reload()
+        _wifi_reloads += 1
+        if not wifi_reload(power_cycle=_wifi_reloads >= 2):
+            log("Wi-Fi driver is stuck: only a reboot brings Wi-Fi back; "
+                "no longer staying awake for it")
+            _wifi_stuck = True
+            _wifi_fault = None
+            return None
     return "Wi-Fi fault"
 
 
