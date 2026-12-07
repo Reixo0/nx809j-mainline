@@ -105,7 +105,7 @@ cross "$W/denial/compositor" -p denial-polkit-agent
 cross "$W/denial/native_app" --bin denial-app
 export CARGO_TARGET_DIR=$OUT/pw-rust
 PW=$CARGO_TARGET_DIR/$TARGET/release
-for s in haptics/hapticd sensors/steinerd camera/braun modem/dmail audio/callaudio; do cross "$W/phonewave/services/$s"; done
+for s in haptics/hapticd sensors/steinerd camera/braun modem/dmail audio/callaudio screen/screen-record wallpaper/wallpaper-depth; do cross "$W/phonewave/services/$s"; done
 export CARGO_TARGET_DIR=$OUT/apps-rust
 AP=$CARGO_TARGET_DIR/$TARGET/release
 for a in camera sensors settings calls messages; do cross "$W/denial-apps/apps/$a"; done
@@ -138,7 +138,13 @@ mkdir -p "$n/usr/bin" "$n/usr/lib/systemd/system" "$n/usr/share/dbus-1/system-se
   "$n/usr/share/dbus-1/system.d" "$n/usr/lib/sysusers.d" "$n/usr/lib/udev/rules.d" \
   "$n/usr/share/braun/sensors" "$n/etc/braun" "$n/etc/hapticd" "$n/etc/dmail" \
   "$n/usr/lib/systemd/user" "$n/usr/share/dbus-1/services"
-install -m755 "$PW"/{hapticd,hapticctl,steinerd,steinerctl,braun,braunctl,braun-loopback,dmail,dmailctl,callaudio} "$n/usr/bin/"
+install -m755 "$PW"/{hapticd,hapticctl,steinerd,steinerctl,braun,braunctl,braun-loopback,dmail,dmailctl,callaudio,screen-record,wallpaper-depth} "$n/usr/bin/"
+WD=$P/wallpaper/wallpaper-depth
+if [[ -f $WD/build/f16/birefnet_lite.onnx && -f $WD/build/f16/depth_anything_v2_small.onnx ]]; then
+  mkdir -p "$n/usr/share/wallpaper-depth/models" "$n/usr/share/licenses/wallpaper-depth"
+  install -m644 "$WD/build/f16/"*.onnx "$n/usr/share/wallpaper-depth/models/"
+  install -m644 "$WD/LICENSE" "$WD/licenses/"*.txt "$n/usr/share/licenses/wallpaper-depth/"
+fi
 for s in haptics/hapticd:hapticd sensors/steinerd:steinerd camera/braun:braun modem/dmail:dmail; do
   k=$P/${s%:*}/packaging; m=${s#*:}
   install -m644 "$k/$m.service" "$n/usr/lib/systemd/system/"
