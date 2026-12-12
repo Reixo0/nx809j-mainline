@@ -17,16 +17,24 @@ the one link follows the host's default route, whatever it is.
 nx809j-sleep plugs the links out for some sleeps and back in after: while
 the hold file exists this only plugs links out.
 
-With --watch it follows the kernel's route, address and link changes; without,
-it syncs once.
+After any change of uplink or VPN, Android is asked to check its networks
+again (cmd connectivity reevaluate). Otherwise a DNS failure during the switch
+can leave strict private DNS with no server and every app offline until
+Android happens to retry.
+
+With --watch it follows the kernel's route, address, link and rule changes;
+without, it syncs once.
 """
 
 import fcntl
 import json
 import os
 import select
+import pwd
+import re
 import subprocess
 import sys
+import threading
 import time
 
 STATE_DIR = "/run/nx809j-droidloom-links"
@@ -40,6 +48,12 @@ PRIOS = {"wifi": 32760, "mobile": 32761}
 # Events closer together than this share one sync; a sync never waits longer
 QUIET = 1.0
 SETTLE_MAX = 3.0
+# Android's networks are checked again this long after a change, once its
+# links are back up
+RECHECK_DELAY = 4.0
+RECHECK_TIMEOUT = 30
+# The VPN rules last seen (NetworkManager's sit below table main)
+_vpn = None
 # What each table was last filled with: refilling sends route events, which
 # would wake the watcher again
 _tables = {}
@@ -177,7 +191,61 @@ def link_set(link, up):
     ip("link", "set", link, "up" if up else "down")
 
 
+def vpn_rules():
+    """The policy rules a VPN adds in front of table main."""
+    return sorted(
+        json.dumps(rule, sort_keys=True)
+        for rule in ip_json("rule", "show")
+        if 0 < rule.get("priority", 0) < min(PRIOS.values()))
+
+
+def recheck(link):
+    """Ask Android behind this link to check its networks again. Runs as the
+    Droidloom user, through its adb, in the background: a stuck adb never
+    holds up routing."""
+    uid = re.sub(r"^dl[hm]", "", link)
+    host = address(link)
+    if not uid.isdigit() or not host:
+        return
+    try:
+        account = pwd.getpwuid(int(uid))
+    except KeyError:
+        return
+    as_user = ["runuser", "-u", account.pw_name, "--",
+               "env", f"HOME={account.pw_dir}", "adb"]
+    parts = host.split(".")
+    serial = ".".join(parts[:3] + [str(int(parts[3]) + 1)]) + ":5555"
+
+    def run():
+        time.sleep(RECHECK_DELAY)
+        adb = as_user + ["-s", serial]
+        try:
+            subprocess.run(as_user + ["connect", serial],
+                           capture_output=True, timeout=RECHECK_TIMEOUT)
+            dump = subprocess.run(adb + ["shell", "dumpsys", "connectivity"],
+                                  capture_output=True, text=True,
+                                  timeout=RECHECK_TIMEOUT).stdout
+            nets = sorted(set(re.findall(r"NetworkAgentInfo\{network\{(\d+)\}", dump)))
+            for net in nets:
+                subprocess.run(adb + ["shell", "cmd", "connectivity", "reevaluate", net],
+                               capture_output=True, timeout=RECHECK_TIMEOUT)
+            if nets:
+                log(f"Android networks {', '.join(nets)} asked to check again")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            log(f"Android network check skipped: {error}")
+
+    threading.Thread(target=run, daemon=True).start()
+
+
 def sync():
+    """Returns whether Android's networks changed under it."""
+    global _vpn
+    changed = False
+    vpn = vpn_rules()
+    if _vpn is not None and vpn != _vpn:
+        log("VPN rules changed")
+        changed = True
+    _vpn = vpn
     held = os.path.exists(HOLD)
     roles = links()
     chosen = uplinks(roles)
@@ -195,6 +263,8 @@ def sync():
         if identity == before:
             continue
         set_state(link, identity)
+        if identity and not held:
+            changed = True
         if not identity:
             link_set(link, False)
             log(f"{link} ({role}) unplugged: no uplink")
@@ -209,17 +279,23 @@ def sync():
         else:
             link_set(link, True)
             log(f"{link} ({role}) plugged in: uplink {identity}")
+    return changed
 
 
 def locked_sync():
     with open(LOCK, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        sync()
+        if sync():
+            # One link per Android: either reaches its adb.
+            roles = links()
+            link = roles.get("wifi") or roles.get("mobile")
+            if link:
+                recheck(link)
 
 
 def watch():
     locked_sync()
-    monitor = subprocess.Popen(["ip", "-o", "monitor", "route", "address", "link"],
+    monitor = subprocess.Popen(["ip", "-o", "monitor", "route", "address", "link", "rule"],
                                stdout=subprocess.PIPE, text=True)
     poll = select.poll()
     poll.register(monitor.stdout, select.POLLIN)

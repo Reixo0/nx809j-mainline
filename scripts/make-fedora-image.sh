@@ -84,7 +84,7 @@ mount --bind /dev "$M/dev"
 mount -t proc proc "$M/proc"
 dnf -y -q --installroot="$M" --releasever="$RELEASEVER" --use-host-config \
   --setopt=install_weak_deps=False \
-  --repofrompath="nx809j,$REPO" --setopt=nx809j.gpgcheck=0 \
+  --repofrompath="nx809j-image-build,$REPO" --setopt=nx809j-image-build.gpgcheck=0 --setopt=nx809j-image-build.priority=1 \
   install "${PACKAGES[@]}"
 [[ -z ${FIRMWARE:-} ]] || tar -C "$M" --no-same-owner -xf "$FIRMWARE"
 
