@@ -9,7 +9,7 @@
 Name:           denial-apps-nx809j
 Version:        0
 Release:        1%{?dist}
-Summary:        Denial's Camera, Sensors, Phone Settings, Calls and Messages apps
+Summary:        Denial's Camera, Sensors, Phone Settings, Calls, Messages and Markup apps
 License:        LicenseRef-Sustainable-Use-1.0 AND CC-BY-SA-4.0
 URL:            https://github.com/denialwm/denial-apps
 ExclusiveArch:  aarch64
@@ -19,7 +19,7 @@ Requires:       phonewave-nx809j denial-nx809j mesa-vulkan-drivers vulkan-loader
 Requires:       pipewire pipewire-utils sound-theme-freedesktop
 
 %description
-Denial's Camera, Sensors, Phone Settings, Calls and Messages apps for the
+Denial's Camera, Sensors, Phone Settings, Calls, Messages and Markup apps for the
 Nubia RedMagic 11 Pro.
 
 %prep

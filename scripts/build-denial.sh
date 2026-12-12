@@ -108,7 +108,7 @@ PW=$CARGO_TARGET_DIR/$TARGET/release
 for s in haptics/hapticd sensors/steinerd camera/braun modem/dmail audio/callaudio screen/screen-record wallpaper/wallpaper-depth; do cross "$W/phonewave/services/$s"; done
 export CARGO_TARGET_DIR=$OUT/apps-rust
 AP=$CARGO_TARGET_DIR/$TARGET/release
-for a in camera sensors settings calls messages; do cross "$W/denial-apps/apps/$a"; done
+for a in camera sensors settings calls messages markup; do cross "$W/denial-apps/apps/$a"; done
 
 # Stage what each package holds
 ST=$(realpath -m "${STAGE:-$W/stage}"); rm -rf "$ST"
@@ -169,10 +169,10 @@ n=$ST/apps; mkdir -p "$n/usr/bin" "$n/usr/share/applications" \
   "$n/usr/share/icons/hicolor/512x512/apps" "$n/usr/share/licenses/denial-apps-nx809j"
 # Messages keeps its name: Calls and its notifier look for "messages"
 for a in camera:Camera:denial-camera sensors:Sensors:denial-sensors settings:Settings:denial-phone-settings \
-    calls:Calls:denial-calls messages:Messages:messages; do
+    calls:Calls:denial-calls messages:Messages:messages markup:Markup:denial-markup; do
   IFS=: read -r d N b <<< "$a"
   install -m755 "$AP/$d" "$n/usr/bin/$b"
-  sed "s|^Exec=.*|Exec=/usr/bin/$b|; s|^Name=Settings\$|Name=Phone Settings|" \
+  sed "s|^Exec=[^ ]*|Exec=/usr/bin/$b|; s|^Name=Settings\$|Name=Phone Settings|" \
     "$W/denial-apps/apps/$d/org.denialwm.$N.desktop" > "$n/usr/share/applications/org.denialwm.$N.desktop"
   install -m644 "$W/denial-apps/apps/$d/org.denialwm.$N.png" "$n/usr/share/icons/hicolor/512x512/apps/"
 done
