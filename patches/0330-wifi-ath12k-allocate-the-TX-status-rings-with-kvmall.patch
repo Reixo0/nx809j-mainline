@@ -1,0 +1,40 @@
+From 661035a52b06ad420d5eec62b492c98ad4117bdb Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 20:35:45 +0100
+Subject: [PATCH 330/332] wifi: ath12k: allocate the TX status rings with
+ kvmalloc
+
+The TX completion status arrays are large; after days of uptime a
+physically contiguous kmalloc can fail and take Wi-Fi down on restart.
+kvmalloc falls back to vmalloc.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/ath/ath12k/dp.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath12k/dp.c b/drivers/net/wireless/ath/ath12k/dp.c
+index 83f9edfabf69..a338db179295 100644
+--- a/drivers/net/wireless/ath/ath12k/dp.c
++++ b/drivers/net/wireless/ath/ath12k/dp.c
+@@ -1138,7 +1138,7 @@ static void ath12k_dp_cleanup(struct ath12k_base *ab)
+ 	ath12k_dp_rx_reo_cmd_list_cleanup(ab);
+ 
+ 	for (i = 0; i < ab->hw_params->max_tx_ring; i++) {
+-		kfree(dp->tx_ring[i].tx_status);
++		kvfree(dp->tx_ring[i].tx_status);
+ 		dp->tx_ring[i].tx_status = NULL;
+ 	}
+ 
+@@ -1561,7 +1561,7 @@ static int ath12k_dp_setup(struct ath12k_base *ab)
+ 		dp->tx_ring[i].tx_status_head = 0;
+ 		dp->tx_ring[i].tx_status_tail =
+ 			ath12k_dp_tx_comp_ring_size(dp_params) - 1;
+-		dp->tx_ring[i].tx_status = kmalloc(size, GFP_KERNEL);
++		dp->tx_ring[i].tx_status = kvmalloc(size, GFP_KERNEL);
+ 		if (!dp->tx_ring[i].tx_status) {
+ 			ret = -ENOMEM;
+ 			/* FIXME: The allocated tx status is not freed
+-- 
+2.56.1
+
