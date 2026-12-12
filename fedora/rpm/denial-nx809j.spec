@@ -47,6 +47,8 @@ ln -s ../lib/denial/settings/denial-settings $d/usr/bin/denial-settings
 for b in denialctl denial-portal denial-polkit-agent; do
   ln -s ../lib/denial/native/$b $d/usr/bin/$b
 done
+# The keyboard languages that come with Denial (English is in deniald).
+install -Dm644 keyboard/languages/es.dkl $d/usr/share/denial/keyboard/languages/es.dkl
 install -Dm644 portal/denial-polkit-agent.service $d/usr/lib/systemd/user/denial-polkit-agent.service
 install -Dm644 portal/denial-portal.service $d/usr/lib/systemd/user/denial-portal.service
 install -Dm644 portal/denial-portals.conf $d/usr/share/xdg-desktop-portal/denial-portals.conf
@@ -65,6 +67,7 @@ systemd-tmpfiles --create nx809j-denial.conf >/dev/null 2>&1 || :
 
 %files
 /usr/lib/denial
+/usr/share/denial/keyboard
 /usr/bin/denial-settings
 /usr/bin/denialctl
 /usr/bin/denial-portal

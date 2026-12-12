@@ -126,6 +126,7 @@ install -m755 "$D/denial-app" "$n/settings/denial-settings"
 bundle "$OUT/polkit-assembly" "$n/polkit"
 install -m755 "$D/denial-app" "$n/polkit/denial-app"
 git -C "$W/denial" rev-parse HEAD > "$n/source-commit"
+install -Dm644 "$W/denial/compositor/text-prediction/data/es.dkl" "$n/keyboard/languages/es.dkl"
 mkdir -p "$n/portal"
 install -m644 "$W/denial/packaging/denial-polkit-agent.service" "$n/portal/"
 for f in denial-portal.service denial-portals.conf denial.portal xdg-desktop-portal-wlr-Denial \
