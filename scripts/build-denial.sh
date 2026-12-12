@@ -45,6 +45,8 @@ FLUTTER=$DENIAL_PC_DEPENDENCY_ROOT/flutter/bin/flutter
 (cd "$W/denial"
  [[ -x $FLUTTER ]] || tools/denial-pc bootstrap
  tools/denial-flutter-engine prepare-app-build)
+# gpui-touch follows Zed, which needs this Rust
+export RUSTUP_TOOLCHAIN=1.100.0
 rustup target add "$TARGET"
 (cd "$ENGINE_SRC"
  tools=$ENGINE_SRC/flutter/third_party/depot_tools
