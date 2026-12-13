@@ -1,0 +1,30 @@
+From 4879e2573f2c3d57c6367c9d1968e96cb0f8a55a Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 03:37:32 +0100
+Subject: [PATCH] arm64: dts: qcom: kaanapali-nubia-nx809j: mark
+ switch-game-mode as wakeup-source
+
+Allow sliding the game-mode switch (tlmm 97, SW_PEN_INSERTED) to wake the
+device from s2idle so actions bound to it (such as toggling the flashlight)
+work while the phone is asleep.
+
+Co-Authored-By: Antigravity <noreply@google.com>
+---
+ arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+index 24977221933d..bc1edae8a877 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+@@ -286,6 +286,7 @@ switch-game-mode {
+ 			linux,code = <SW_PEN_INSERTED>;
+ 			gpios = <&tlmm 97 GPIO_ACTIVE_LOW>;
+ 			debounce-interval = <30>;
++			wakeup-source;
+ 		};
+ 	};
+ 
+-- 
+2.56.1
+
