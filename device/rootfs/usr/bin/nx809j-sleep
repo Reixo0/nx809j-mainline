@@ -497,6 +497,19 @@ def suspend_count():
     return total
 
 
+def pwrkey_count():
+    """Total pmic_pwrkey interrupts so far: rises the instant the power
+    button is pressed, ~135 ms before DRM dpms reports On."""
+    try:
+        for line in open("/proc/interrupts"):
+            f = line.split()
+            if f and f[-1] == "pmic_pwrkey":
+                return sum(int(x) for x in f[1:] if x.isdigit())
+    except OSError:
+        pass
+    return 0
+
+
 def wakeup_irq():
     """The interrupt that ended the last sleep, by name if known."""
     try:
@@ -897,11 +910,12 @@ def android_net(up, cable=True, ipa=False):
 
 def wake_patterns(mac, addrs):
     """Frames that wake the phone, as iw patterns: sent to the phone itself
-    and carrying TCP, UDP, an ARP request or IPv6 neighbour solicitation for
-    its address, or a key. Pings and other LAN chatter do not; "-" matches
-    any byte. The address is in the pattern because access points also send
-    multicasts (mDNS, other devices' solicitations) to each station's own
-    MAC."""
+    and carrying TCP, UDP, or a key. ARP requests and IPv6 neighbour
+    solicitations are answered by WCN7850 firmware via ath12k's
+    WMI_SET_ARP_NS_OFFLOAD_CMDID without waking the APSS; pings and other
+    LAN chatter do not wake either. "-" matches any byte. The address is in
+    the pattern because access points also send multicasts (mDNS, other
+    devices' solicitations) to each station's own MAC."""
     def frame(*fields):
         out = mac.split(":") + ["-"] * 6
         for offset, data in fields:
@@ -913,13 +927,11 @@ def wake_patterns(mac, addrs):
         dst = addr.packed.hex(":")
         if addr.version == 4:
             patterns += [frame((12, "08:00"), (23, "06"), (30, dst)),
-                         frame((12, "08:00"), (23, "11"), (30, dst)),
-                         frame((12, "08:06"), (20, "00:01"), (38, dst))]
+                         frame((12, "08:00"), (23, "11"), (30, dst))]
         else:
             patterns += [frame((12, "86:dd"), (20, "06"), (38, dst)),
-                         frame((12, "86:dd"), (20, "11"), (38, dst)),
-                         frame((12, "86:dd"), (20, "3a"), (54, "87"), (62, dst))]
-    # The chip takes 22 patterns in all, the key included: seven addresses
+                         frame((12, "86:dd"), (20, "11"), (38, dst))]
+    # The chip takes 22 patterns in all, the key included: ten addresses
     return patterns[:21] + [frame((12, "88:8e"))]
 
 
@@ -1312,7 +1324,7 @@ def still_online(kept):
     return kept == "mobile data" and uplink().startswith("rmnet")
 
 
-def suspend(now_wall, wake, kept, ipa=True, watching=False):
+def suspend(now_wall, wake, kept, ipa=True, watching=False, pwrkey_seen=None):
     """Sleep until `wake` (seconds since the epoch) at the latest, with Android
     online on `kept` ("Wi-Fi", "mobile data" or None); mobile data wakes the
     phone if `ipa` (always while Android is online on it).
@@ -1358,6 +1370,10 @@ def suspend(now_wall, wake, kept, ipa=True, watching=False):
             + ("" if ipa else ", mobile data wakeups off")
             + (", Wi-Fi looking for saved networks" if watching else ""))
         unplugged = android_push_off(ipa)
+    if screen_on() or (pwrkey_seen is not None and pwrkey_count() != pwrkey_seen):
+        if unplugged:
+            android_net(True)
+        return "screen waking", None
     # Root may suspend through block inhibitors: why_awake checked them
     if subprocess.run(["systemctl", "suspend"]).returncode != 0:
         if unplugged:
@@ -1375,6 +1391,7 @@ def main():
     awake_since = now
     awake_for = AWAKE_FOR
     was_on = True
+    pwrkey_seen = pwrkey_count()
     net = [(now, net_bytes())]
     reason = None
     events = None
@@ -1426,6 +1443,7 @@ def main():
                           or any(f.startswith("ucsi-") for f in fired))
                      else "sensors" if "(smp2p-adsp)" in irq else None)
             # Woken for the Android alarm it slept until: Android stays online
+            pwrkey_seen = pwrkey_count()
             for_android = (cause == "Android alarm" and android_due is not None
                            and time.time() >= android_due - 5)
             due_for = android_due if for_android else None
@@ -1500,6 +1518,7 @@ def main():
         elif was_on:
             was_on = False
             screen_off_since = now
+            pwrkey_seen = pwrkey_count()
         # Awake for good: Android goes online again
         if unplugged_android and android_alarm_until is None and asleep is None:
             android_net(True)
@@ -1538,7 +1557,7 @@ def main():
                             if boottime() - t < MOBILE_WAKES_WINDOW]
             why, android_due = suspend(wall, maintenance, kept,
                                        len(mobile_wakes) < MOBILE_WAKES_MAX,
-                                       watching)
+                                       watching, pwrkey_seen)
             if why is None:
                 # Notice the wakeup at once: the monotonic clock stops in sleep
                 deadline = time.monotonic() + 5
