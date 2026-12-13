@@ -1,0 +1,94 @@
+From 40e4c8f409383d03fa844c3a40ec9f9b2b94e422 Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 13:41:23 +0100
+Subject: [PATCH 334/336] arm64: dts: qcom: kaanapali: add CPU capacity and
+ power coefficients for EAS
+
+Add capacity-dmips-mhz and dynamic-power-coefficient from stock Android
+DT (1792/238 for cpu0..5, 1894/588 for cpu6..7) so Energy Aware
+Scheduling activates with the SCMI energy model.
+
+Co-Authored-By: Antigravity <noreply@google.com>
+---
+ arch/arm64/boot/dts/qcom/kaanapali.dtsi | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali.dtsi b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+index 52782d84182e..37a4d14f2940 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali.dtsi
++++ b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+@@ -47,6 +47,8 @@ cpu0: cpu@0 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x0>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1792>;
++			dynamic-power-coefficient = <238>;
+ 			next-level-cache = <&l2_0>;
+ 			power-domains = <&cpu_pd0>, <&scmi_perf 0>;
+ 			power-domain-names = "psci", "perf";
+@@ -64,6 +66,8 @@ cpu1: cpu@100 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x100>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1792>;
++			dynamic-power-coefficient = <238>;
+ 			next-level-cache = <&l2_0>;
+ 			power-domains = <&cpu_pd1>, <&scmi_perf 0>;
+ 			power-domain-names = "psci", "perf";
+@@ -75,6 +79,8 @@ cpu2: cpu@200 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x200>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1792>;
++			dynamic-power-coefficient = <238>;
+ 			next-level-cache = <&l2_0>;
+ 			power-domains = <&cpu_pd2>, <&scmi_perf 0>;
+ 			power-domain-names = "psci", "perf";
+@@ -86,6 +92,8 @@ cpu3: cpu@300 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x300>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1792>;
++			dynamic-power-coefficient = <238>;
+ 			next-level-cache = <&l2_0>;
+ 			power-domains = <&cpu_pd3>, <&scmi_perf 0>;
+ 			power-domain-names = "psci", "perf";
+@@ -97,6 +105,8 @@ cpu4: cpu@400 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x400>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1792>;
++			dynamic-power-coefficient = <238>;
+ 			next-level-cache = <&l2_0>;
+ 			power-domains = <&cpu_pd4>, <&scmi_perf 0>;
+ 			power-domain-names = "psci", "perf";
+@@ -108,6 +118,8 @@ cpu5: cpu@500 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x500>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1792>;
++			dynamic-power-coefficient = <238>;
+ 			next-level-cache = <&l2_0>;
+ 			power-domains = <&cpu_pd5>, <&scmi_perf 0>;
+ 			power-domain-names = "psci", "perf";
+@@ -119,6 +131,8 @@ cpu6: cpu@10000 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x10000>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1894>;
++			dynamic-power-coefficient = <588>;
+ 			next-level-cache = <&l2_1>;
+ 			power-domains = <&cpu_pd6>, <&scmi_perf 1>;
+ 			power-domain-names = "psci", "perf";
+@@ -136,6 +150,8 @@ cpu7: cpu@10100 {
+ 			compatible = "qcom,oryon";
+ 			reg = <0x0 0x10100>;
+ 			enable-method = "psci";
++			capacity-dmips-mhz = <1894>;
++			dynamic-power-coefficient = <588>;
+ 			next-level-cache = <&l2_1>;
+ 			power-domains = <&cpu_pd7>, <&scmi_perf 1>;
+ 			power-domain-names = "psci", "perf";
+-- 
+2.56.1
+

@@ -1,0 +1,4 @@
+# Allow the primary DWC3 USB controller to runtime-suspend when unplugged.
+# Upstream dwc3_core_probe calls pm_runtime_forbid(), which otherwise keeps
+# gcc_usb30_prim_gdsc active and holds CX at nominal (256) with no cable.
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="a600000.usb", ATTR{power/control}="auto"
