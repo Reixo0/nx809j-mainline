@@ -1,0 +1,103 @@
+From f54bd115a8d56576ed7e2546a2df3ccca05be1c3 Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:56:33 +0100
+Subject: [PATCH] Input: synaptics-tcm-spi: fix screen-off FOD release and
+ re-arm
+
+Release active contacts and clear fod_contact when transitioning screen
+modes so a screen-off FOD wake never leaves slot 0 stuck active. Also
+treat gesture code 0x00 as FOD finger-up (matching NX809J firmware) and
+re-arm screen-off gesture/TOUCH_HOLD via a 0->1 toggle after finger-up
+while the panel stays off so repeated screen-off attempts work.
+
+Co-Authored-By: Antigravity <noreply@google.com>
+---
+ drivers/input/touchscreen/synaptics_tcm_spi.c | 26 +++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/touchscreen/synaptics_tcm_spi.c b/drivers/input/touchscreen/synaptics_tcm_spi.c
+index 69d034510eee..839c0d5b0f04 100644
+--- a/drivers/input/touchscreen/synaptics_tcm_spi.c
++++ b/drivers/input/touchscreen/synaptics_tcm_spi.c
+@@ -229,6 +229,7 @@ struct syna_tcm {
+ 	struct regulator *avdd;
+ 
+ 	struct work_struct reinit_work;
++	struct work_struct rearm_gesture_work;
+ 	struct delayed_work resume_work;
+ 
+ 	/* Serialises the (re)initialisation of the controller. */
+@@ -745,10 +746,13 @@ static bool syna_tcm_report_gesture(struct syna_tcm *ts)
+ 			ts->fod_contact = true;
+ 		}
+ 		return true;
+-	} else if (gesture.code == SYNA_TCM_GESTURE_FOD_UP && ts->fod_contact) {
++	} else if ((gesture.code == SYNA_TCM_GESTURE_FOD_UP ||
++		    gesture.code == 0x00) && ts->fod_contact) {
+ 		ts->fod_ups++;
+ 		syna_tcm_release_contacts(ts);
+ 		ts->fod_contact = false;
++		if (ts->gesture_mode && READ_ONCE(ts->panel_off))
++			schedule_work(&ts->rearm_gesture_work);
+ 		return true;
+ 	}
+ 
+@@ -1529,6 +1533,7 @@ static void syna_tcm_stop(void *data)
+ 	}
+ 
+ 	cancel_work_sync(&ts->reinit_work);
++	cancel_work_sync(&ts->rearm_gesture_work);
+ 	cancel_delayed_work_sync(&ts->resume_work);
+ }
+ 
+@@ -1638,8 +1643,10 @@ static int syna_tcm_apply_mode(struct syna_tcm *ts, bool screen_off)
+ 	lockdep_assert_held(&ts->reset_lock);
+ 	scoped_guard(mutex, &ts->io_lock) {
+ 		ts->report_touch = false;
+-		if (screen_off && !ts->fod_contact)
++		if (screen_off || ts->fod_contact) {
+ 			syna_tcm_release_contacts(ts);
++			ts->fod_contact = false;
++		}
+ 	}
+ 	/* Factory mask bit zero enables double tap; TOUCH_HOLD is independent.
+ 	 * These are volatile dynamic settings, never firmware/flash writes.
+@@ -1677,6 +1684,19 @@ static int syna_tcm_apply_mode(struct syna_tcm *ts, bool screen_off)
+ 	return error;
+ }
+ 
++static void syna_tcm_rearm_gesture_work(struct work_struct *work)
++{
++	struct syna_tcm *ts = container_of(work, struct syna_tcm, rearm_gesture_work);
++
++	guard(mutex)(&ts->reset_lock);
++	if (!READ_ONCE(ts->panel_off) || READ_ONCE(ts->suspended) ||
++	    !ts->gesture_mode || ts->fod_contact)
++		return;
++	syna_tcm_config_value(ts, SYNA_TCM_DC_TOUCH_HOLD, 0);
++	syna_tcm_config_value(ts, SYNA_TCM_DC_GESTURE, 0);
++	syna_tcm_apply_mode(ts, true);
++}
++
+ static int syna_tcm_panel_prepared(struct drm_panel_follower *follower)
+ {
+ 	struct syna_tcm *ts = container_of(follower, struct syna_tcm, panel_follower);
+@@ -1874,6 +1894,7 @@ static int syna_tcm_probe(struct spi_device *spi)
+ 	init_completion(&ts->reset_done);
+ 	init_waitqueue_head(&ts->frame_wait);
+ 	INIT_WORK(&ts->reinit_work, syna_tcm_reinit_work);
++	INIT_WORK(&ts->rearm_gesture_work, syna_tcm_rearm_gesture_work);
+ 	INIT_DELAYED_WORK(&ts->resume_work, syna_tcm_resume_work);
+ 
+ 	error = devm_add_action_or_reset(dev, syna_tcm_free_buffers, ts);
+@@ -2006,6 +2027,7 @@ static int syna_tcm_suspend(struct device *dev)
+ 
+ 	cancel_delayed_work_sync(&ts->resume_work);
+ 	cancel_work_sync(&ts->reinit_work);
++	cancel_work_sync(&ts->rearm_gesture_work);
+ 
+ 	if (ts->has_panel && device_may_wakeup(dev)) {
+ 		guard(mutex)(&ts->reset_lock);
+-- 
+2.56.1
+
