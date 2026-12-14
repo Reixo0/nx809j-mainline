@@ -216,9 +216,39 @@ metadata:activate (Features.ALL, function (m, e)
   end)
 end)
 
--- Android ACTION_AUDIO_BECOMING_NOISY: pause active MPRIS players (both Linux
--- and Droidloom Android apps) whenever the default audio sink switches from
--- wired/Bluetooth/USB headphones to the built-in phone speaker.
+-- Android ACTION_AUDIO_BECOMING_NOISY: when the default output goes from
+-- wired/Bluetooth/USB headphones to the phone speaker, pause the active MPRIS
+-- players (Linux and Droidloom Android apps). Like Android's AudioService,
+-- media is muted first and for a short window, so nothing plays out of the
+-- speaker while the players take their time to pause. Only the media role
+-- loopback is muted; ringtones, alarms and notifications are untouched.
+MEDIA_OUT_NODE = "output.loopback.sink.role.media"
+NOISY_MUTE_MS = 1500
+
+local noisy_generation = 0
+local noisy_pending = false
+
+media_om = ObjectManager {
+  Interest {
+    type = "node",
+    Constraint { "node.name", "=", MEDIA_OUT_NODE },
+  },
+}
+media_om:activate ()
+
+local function set_media_mute (on)
+  local node = media_om:lookup {
+    Constraint { "node.name", "=", MEDIA_OUT_NODE },
+  }
+  if not node then
+    return
+  end
+  node:set_param ("Props", Pod.Object {
+    "Spa:Pod:Object:Param:Props", "Props",
+    mute = on,
+  })
+end
+
 local function is_headphone_sink (name)
   if not name or name == "" or name == SPEAKER_NODE then
     return false
@@ -230,6 +260,32 @@ local function is_headphone_sink (name)
       or name:find ("^alsa_output%.usb%-") ~= nil
 end
 
+local function becoming_noisy (why)
+  noisy_generation = noisy_generation + 1
+  local gen = noisy_generation
+  set_media_mute (true)
+  local mpris = Plugin.find ("mpris")
+  if mpris then
+    local players = mpris:call ("get-players")
+    for _, player in ipairs (players) do
+      log:info ("nx809j-alarm-routing: " .. why .. ", pausing " .. tostring (player["name"]))
+      mpris:call ("pause", player["name"])
+    end
+  end
+  Core.timeout_add (NOISY_MUTE_MS, function ()
+    if gen == noisy_generation then
+      set_media_mute (false)
+    end
+    return false
+  end)
+end
+
+local function end_noisy ()
+  -- Headphones came back inside the window: let media through at once.
+  noisy_generation = noisy_generation + 1
+  set_media_mute (false)
+end
+
 local function on_default_sink_changed (new_sink)
   if not new_sink or new_sink == "" or new_sink == last_default_sink then
     return
@@ -237,17 +293,32 @@ local function on_default_sink_changed (new_sink)
   local prev = last_default_sink
   last_default_sink = new_sink
   if prev and is_headphone_sink (prev) and new_sink == SPEAKER_NODE then
-    local mpris = Plugin.find ("mpris")
-    if mpris then
-      local players = mpris:call ("get-players")
-      for _, player in ipairs (players) do
-        log:info ("nx809j-alarm-routing: headphones -> speaker, pausing " .. tostring (player["name"]))
-        mpris:call ("pause", player["name"])
-      end
+    if not noisy_pending then
+      becoming_noisy ("headphones -> speaker")
     end
+  elseif is_headphone_sink (new_sink) then
+    end_noisy ()
   end
+  noisy_pending = false
   reconcile_both_links ()
 end
+
+-- A Bluetooth headset node can vanish before the default sink is updated, and
+-- its streams may be relinked to the speaker in between: mute on the removal.
+headphone_om = ObjectManager {
+  Interest {
+    type = "node",
+    Constraint { "media.class", "=", "Audio/Sink" },
+  },
+}
+headphone_om:connect ("object-removed", function (_, node)
+  local name = node.properties["node.name"]
+  if name and name == last_default_sink and is_headphone_sink (name) then
+    noisy_pending = true
+    becoming_noisy ("headphones removed")
+  end
+end)
+headphone_om:activate ()
 
 default_meta_om = ObjectManager {
   Interest {
