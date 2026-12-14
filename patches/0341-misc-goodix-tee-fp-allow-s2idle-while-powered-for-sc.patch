@@ -1,0 +1,64 @@
+From 49cfe5bb302499a4c648a07ca73c17695a35657f Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:55:20 +0100
+Subject: [PATCH] misc: goodix-tee-fp: allow s2idle while powered for
+ screen-off FOD
+
+goodix_fp_suspend() returned -EBUSY whenever fp->powered was true, which
+blocked every s2idle attempt whenever screen-off fingerprint unlock kept
+the sensor in its low-power worker_sleep state (17,626 consecutive
+suspend failures across 13 hours on battery).
+
+Keep VDD and the reset GPIO across s2idle and quiesce the non-wake
+sensor IRQ in suspend/resume; the Synaptics touchscreen FOD IRQ wakes
+the SoC on finger press.
+
+Co-Authored-By: Antigravity <noreply@google.com>
+---
+ drivers/misc/goodix-tee-fp.c | 25 ++++++++++++++++++++-----
+ 1 file changed, 20 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/misc/goodix-tee-fp.c b/drivers/misc/goodix-tee-fp.c
+index 772cfaf78bab..a76f70c57851 100644
+--- a/drivers/misc/goodix-tee-fp.c
++++ b/drivers/misc/goodix-tee-fp.c
+@@ -296,16 +296,31 @@ static void goodix_fp_remove(struct platform_device *pdev)
+ static int goodix_fp_suspend(struct device *dev)
+ {
+ 	struct goodix_fp *fp = dev_get_drvdata(dev);
+-	int ret;
+ 
+ 	mutex_lock(&fp->lock);
+-	/* Retained sensor sleep and wake-on-finger need separate validation. */
+-	ret = fp->powered ? -EBUSY : 0;
++	/* Keep VDD and reset state across s2idle so the sensor stays in its
++	 * low-power sleep mode for screen-off unlock (touchscreen is the wake
++	 * source). Quiesce the non-wake sensor IRQ while suspended.
++	 */
++	if (fp->powered)
++		disable_irq(fp->irq);
+ 	mutex_unlock(&fp->lock);
+-	return ret;
++	return 0;
++}
++
++static int goodix_fp_resume(struct device *dev)
++{
++	struct goodix_fp *fp = dev_get_drvdata(dev);
++
++	mutex_lock(&fp->lock);
++	if (fp->powered)
++		enable_irq(fp->irq);
++	mutex_unlock(&fp->lock);
++	return 0;
+ }
+ 
+-static DEFINE_SIMPLE_DEV_PM_OPS(goodix_fp_pm_ops, goodix_fp_suspend, NULL);
++static DEFINE_SIMPLE_DEV_PM_OPS(goodix_fp_pm_ops, goodix_fp_suspend,
++				goodix_fp_resume);
+ 
+ static const struct of_device_id goodix_fp_of_match[] = {
+ 	{ .compatible = "goodix,gum5228" },
+-- 
+2.56.1
+
