@@ -1,0 +1,137 @@
+From 721ea05736fd4cab8f800d7d712c926ab175045c Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 18:39:27 +0100
+Subject: [PATCH] arm64: dts: qcom: kaanapali: split CPU and LLCC bandwidth
+ monitors
+
+Both CPU bwmons voted the whole APPSS -> EBI1 path with DDR operating
+points, so CPU traffic that the LLCC serves still raised DDR (up to
+5333 MHz while idle with an ssh session). Wire them as Android and
+sm8550 do: the CPU monitors vote APPSS -> LLCC with LLCC operating
+points (282-1350 MHz x 16 B), and the LLCC bwmon at 0x31091000 (BWMON
+v5, IRQ 81) votes LLCC -> EBI1 with the DDR table, so DDR follows only
+the traffic that reaches it. Add the kaanapali LLCC compatible to the
+binding.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../interconnect/qcom,msm8998-bwmon.yaml      |  1 +
+ arch/arm64/boot/dts/qcom/kaanapali.dtsi       | 71 ++++++++++++++++---
+ 2 files changed, 63 insertions(+), 9 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/interconnect/qcom,msm8998-bwmon.yaml b/Documentation/devicetree/bindings/interconnect/qcom,msm8998-bwmon.yaml
+index f6969910bded..f31d1869ad5e 100644
+--- a/Documentation/devicetree/bindings/interconnect/qcom,msm8998-bwmon.yaml
++++ b/Documentation/devicetree/bindings/interconnect/qcom,msm8998-bwmon.yaml
+@@ -50,6 +50,7 @@ properties:
+           - enum:
+               - qcom,eliza-llcc-bwmon
+               - qcom,hawi-llcc-bwmon
++              - qcom,kaanapali-llcc-bwmon
+               - qcom,milos-cpu-bwmon
+               - qcom,qcs615-llcc-bwmon
+               - qcom,qcs8300-llcc-bwmon
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali.dtsi b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+index 37a4d14f2940..f21f9891a8fd 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali.dtsi
++++ b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+@@ -7590,19 +7590,19 @@ compute-cb@13 {
+ 			};
+ 		};
+ 
+-		/* Cluster 0 */
+-		pmu@310b3400 {
+-			compatible = "qcom,kaanapali-cpu-bwmon", "qcom,sdm845-bwmon";
+-			reg = <0x0 0x310b3400 0x0 0x600>;
++		/* LLCC -> DDR: scales DDR on the traffic that misses the LLCC */
++		pmu@31091000 {
++			compatible = "qcom,kaanapali-llcc-bwmon", "qcom,sc7280-llcc-bwmon";
++			reg = <0x0 0x31091000 0x0 0x1000>;
+ 
+-			interrupts = <GIC_SPI 581 IRQ_TYPE_LEVEL_HIGH>;
++			interrupts = <GIC_SPI 81 IRQ_TYPE_LEVEL_HIGH>;
+ 
+-			interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++			interconnects = <&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
+ 					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ACTIVE_ONLY>;
+ 
+-			operating-points-v2 = <&cpu_bwmon_opp_table>;
++			operating-points-v2 = <&llcc_bwmon_opp_table>;
+ 
+-			cpu_bwmon_opp_table: opp-table {
++			llcc_bwmon_opp_table: opp-table {
+ 				compatible = "operating-points-v2";
+ 
+ 				opp-0 {
+@@ -7651,6 +7651,59 @@ opp-10 {
+ 			};
+ 		};
+ 
++		/* Cluster 0 */
++		pmu@310b3400 {
++			compatible = "qcom,kaanapali-cpu-bwmon", "qcom,sdm845-bwmon";
++			reg = <0x0 0x310b3400 0x0 0x600>;
++
++			interrupts = <GIC_SPI 581 IRQ_TYPE_LEVEL_HIGH>;
++
++			interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++					 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
++
++			operating-points-v2 = <&cpu_bwmon_opp_table>;
++
++			cpu_bwmon_opp_table: opp-table {
++				compatible = "operating-points-v2";
++
++				opp-0 {
++					opp-peak-kBps = <4512000>;
++				};
++
++				opp-1 {
++					opp-peak-kBps = <5600000>;
++				};
++
++				opp-2 {
++					opp-peak-kBps = <8528000>;
++				};
++
++				opp-3 {
++					opp-peak-kBps = <9689600>;
++				};
++
++				opp-4 {
++					opp-peak-kBps = <12896000>;
++				};
++
++				opp-5 {
++					opp-peak-kBps = <14928000>;
++				};
++
++				opp-6 {
++					opp-peak-kBps = <17056000>;
++				};
++
++				opp-7 {
++					opp-peak-kBps = <19376000>;
++				};
++
++				opp-8 {
++					opp-peak-kBps = <21600000>;
++				};
++			};
++		};
++
+ 		/* Cluster 1 */
+ 		pmu@310b7400 {
+ 			compatible = "qcom,kaanapali-cpu-bwmon", "qcom,sdm845-bwmon";
+@@ -7659,7 +7712,7 @@ pmu@310b7400 {
+ 			interrupts = <GIC_SPI 581 IRQ_TYPE_LEVEL_HIGH>;
+ 
+ 			interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+-					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ACTIVE_ONLY>;
++					 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
+ 
+ 			operating-points-v2 = <&cpu_bwmon_opp_table>;
+ 		};
+-- 
+2.56.1
+
