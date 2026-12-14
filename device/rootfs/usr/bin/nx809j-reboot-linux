@@ -1,11 +1,14 @@
 #!/bin/sh
-# Dual boot: a plain reboot starts Android, the Canoe boot manager's default.
-# This arms Canoe's boot-once record for its "linux" entry (Mu-Silicium ->
-# systemd-boot -> Linux) in the command field of the bootloader control block
-# (first 32 bytes of misc), then reboots. Canoe clears the record before it
-# launches the entry. A stale "bootonce-bootloader" (left by Android's
-# "reboot bootloader"; Canoe ignores it) is replaced; any other pending
-# command (e.g. boot-recovery) is left alone and nothing is rebooted.
+# Dual boot: arms the Canoe boot manager's boot-once record for its
+# "linux-abl" entry (patched ABL -> recovery_a Mu -> systemd-boot -> Linux,
+# the path on which ABL sets up KeyMint for the fingerprint sensor) in the
+# command field of the bootloader control block (first 32 bytes of misc),
+# then reboots. Canoe clears the record before it launches the entry. A plain
+# reboot from Linux arms the same record (system-shutdown/nx809j-canoe-once);
+# this script also works when Android was asked for earlier in this boot. A
+# stale "bootonce-bootloader" (left by Android's "reboot bootloader"; Canoe
+# ignores it) is replaced; any other pending command (e.g. boot-recovery) is
+# left alone and nothing is rebooted.
 set -eu
 [ "$(id -u)" = 0 ] || exec sudo -n "$0" "$@"
 f=$(grep -l '^PARTNAME=misc$' /sys/class/block/*/uevent | head -n 1)
@@ -16,6 +19,7 @@ case $cmd in
 '' | canoe-once:* | bootonce-bootloader) ;;
 *) echo "misc already holds \"$cmd\", not touching it" >&2; exit 1 ;;
 esac
-printf 'canoe-once:linux' | dd of="$dev" bs=32 count=1 conv=sync,notrunc,fsync status=none
-[ "$(head -c 32 "$dev" | tr -d '\000')" = canoe-once:linux ]
+rm -f /run/nx809j/reboot-android
+printf 'canoe-once:linux-abl' | dd of="$dev" bs=32 count=1 conv=sync,notrunc,fsync status=none
+[ "$(head -c 32 "$dev" | tr -d '\000')" = canoe-once:linux-abl ]
 exec systemctl reboot

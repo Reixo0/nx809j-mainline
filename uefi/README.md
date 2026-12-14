@@ -49,9 +49,14 @@ ABL -> efisp: Canoe BDS -> persist/efisp.fat
 * `nx809j-reboot-linux` (Linux) and, on Android,
   [android-reboot-to-linux](https://github.com/Reixo0/android-reboot-to-linux)
   (KernelSU module, or **Linux** in the power menu's restart options) write
-  Canoe's boot-once record `canoe-once:linux` into the command field of
+  Canoe's boot-once record `canoe-once:<entry>` into the command field of
   `misc` and reboot, so Linux starts without any menu. Canoe clears the
-  record first.
+  record first. Linux uses the `linux-abl` entry (patched ABL -> recovery_a
+  Mu -> systemd-boot), on which ABL sets up KeyMint for the fingerprint; the
+  Android module needs `entry=linux-abl` in `/data/adb/reboot-to-linux.conf`
+  for the same. Every reboot from Linux arms `linux-abl` too
+  (`system-shutdown/nx809j-canoe-once`) unless `nx809j-reboot-android` asked
+  for Android.
 * The dispatcher no-ops Qualcomm's display power protocol before
   `ExitBootServices`; ABL's "Boot to ESP" path registers a callback that
   powers the panel off there, which left Linux with a broken display.

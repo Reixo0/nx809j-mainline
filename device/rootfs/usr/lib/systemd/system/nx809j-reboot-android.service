@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart into Android (clears the dual-boot record in misc)
+# Started by Denial's power menu (Restart > Android): a plain reboot
+# comes back to Linux (system-shutdown/nx809j-canoe-once).
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nx809j-reboot-android

@@ -1,7 +1,7 @@
 [Unit]
 Description=Restart into Linux (arms the dual-boot record in misc)
-# Started by Denial's power menu (Restart > System): a plain reboot starts
-# Android, the boot manager's default.
+# Started by Denial's power menu (Restart > System). A plain reboot also comes
+# back to Linux; this unit does too after Android was asked for.
 DefaultDependencies=no
 
 [Service]
