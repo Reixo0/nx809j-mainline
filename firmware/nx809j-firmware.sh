@@ -47,8 +47,9 @@ u() { od -An -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '; }
 
 # Rebuild one ELF from <name>.mdt (headers) and <name>.bNN (segments), like
 # linux-msm's pil-squasher: each segment is written at its p_offset.
+# $2 names another header file (b00: only the ELF and program headers).
 squash() {
-  mdt=$FW_IMAGE/$1.mdt dst=$STAGE/$DEV/$1.mbn
+  mdt=$FW_IMAGE/$1.${2:-mdt} dst=$STAGE/$DEV/$1.mbn
   [ -f "$mdt" ] || die "$mdt is missing"
   [ "$(od -An -tx1 -N4 "$mdt" | tr -d ' ')" = 7f454c46 ] || die "$mdt is not an ELF"
   cp "$mdt" "$dst"
@@ -78,6 +79,11 @@ echo "Collecting firmware"
 for n in adsp adsp_dtb cdsp cdsp_dtb modem modem_dtb ipa_fws; do
   squash $n
 done
+
+# Goodix fingerprint app, which Linux loads into the TEE itself. Built from
+# b00 as Phonewave does: the .mdt's copy of the hash segment would land in
+# the padding after the headers, a layout QTEE was never shown.
+squash goodixfp64 b00
 
 # SoCCP lives in its own FAT partition. Android mounts it (SELinux then
 # refuses a second mount of it); mount it ourselves only if it hasn't.

@@ -34,6 +34,8 @@ the NX809J needs on top of Fedora.
 %install
 cp -dR --preserve=mode,timestamps usr etc %{buildroot}/
 cd %{buildroot}
+# git keeps no 0440: sudo wants its drop-ins unwritable and private
+chmod 0440 etc/sudoers.d/*
 # Files in /etc are the user's to edit: an update leaves an edited one be
 find . -mindepth 1 \( -type f -o -type l \) -printf '"/%%P"\n' |
   sed 's|^"/etc/|%%config(noreplace) "/etc/|' > %{_builddir}/files.list
