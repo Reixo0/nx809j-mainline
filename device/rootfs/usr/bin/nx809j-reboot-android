@@ -1,8 +1,8 @@
 #!/bin/sh
 # Dual boot: restart into Android, the Canoe boot manager's default. A plain
-# reboot from Linux comes back to Linux (system-shutdown/nx809j-canoe-once),
+# reboot from Linux comes back to Linux (nx809j-canoe-once.service),
 # so this clears a pending Canoe boot-once record from misc and leaves
-# /run/nx809j/reboot-android for that hook, then reboots. Any other pending
+# /run/nx809j/reboot-android for nx809j-canoe-once.service, then reboots. Any other pending
 # command (e.g. boot-recovery) is left alone and nothing is rebooted.
 set -eu
 [ "$(id -u)" = 0 ] || exec sudo -n "$0" "$@"

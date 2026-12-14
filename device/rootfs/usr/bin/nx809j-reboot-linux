@@ -4,7 +4,7 @@
 # the path on which ABL sets up KeyMint for the fingerprint sensor) in the
 # command field of the bootloader control block (first 32 bytes of misc),
 # then reboots. Canoe clears the record before it launches the entry. A plain
-# reboot from Linux arms the same record (system-shutdown/nx809j-canoe-once);
+# reboot from Linux arms the same record (nx809j-canoe-once.service);
 # this script also works when Android was asked for earlier in this boot. A
 # stale "bootonce-bootloader" (left by Android's "reboot bootloader"; Canoe
 # ignores it) is replaced; any other pending command (e.g. boot-recovery) is

@@ -55,7 +55,7 @@ ABL -> efisp: Canoe BDS -> persist/efisp.fat
   Mu -> systemd-boot), on which ABL sets up KeyMint for the fingerprint; the
   Android module needs `entry=linux-abl` in `/data/adb/reboot-to-linux.conf`
   for the same. Every reboot from Linux arms `linux-abl` too
-  (`system-shutdown/nx809j-canoe-once`) unless `nx809j-reboot-android` asked
+  (`nx809j-canoe-once.service`) unless `nx809j-reboot-android` asked
   for Android.
 * The dispatcher no-ops Qualcomm's display power protocol before
   `ExitBootServices`; ABL's "Boot to ESP" path registers a callback that

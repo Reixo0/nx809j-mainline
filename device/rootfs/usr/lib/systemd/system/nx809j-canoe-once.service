@@ -1,0 +1,10 @@
+[Unit]
+Description=Come back to Linux through Canoe's linux-abl entry after this reboot
+# Pulled in by reboot.target (static wants link), so every reboot arms the
+# boot-once record in misc while the journal still runs; power off doesn't.
+DefaultDependencies=no
+Before=systemd-reboot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nx809j-canoe-once
