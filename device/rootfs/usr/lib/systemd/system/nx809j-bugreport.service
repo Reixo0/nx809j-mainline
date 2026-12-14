@@ -1,0 +1,12 @@
+[Unit]
+Description=NX809J diagnostic capture daemon (4x Vol+ and Vol-)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nx809j-bugreport
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

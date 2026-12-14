@@ -1,0 +1,372 @@
+#!/usr/bin/python3
+"""NX809J diagnostic snapshot daemon (4x simultaneous Vol+ and Vol-).
+
+Watches pmic_resin (KEY_VOLUMEDOWN) and gpio-keys (KEY_VOLUMEUP) passively
+without grabbing. Four simultaneous presses of Vol+ and Vol- within 3.5 s
+save a timestamped diagnostic bundle under /var/lib/nx809j/bugreports/ so
+issues that happen away from a PC (shade freeze, UI stalls, battery drain)
+can be inspected later.
+"""
+
+import argparse
+import collections
+import datetime
+import glob
+import os
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+EV_KEY = 0x01
+KEY_VOLUMEDOWN = 114
+KEY_VOLUMEUP = 115
+
+# struct input_event on 64-bit Linux: tv_sec (q), tv_usec (q), type (H), code (H), value (i)
+INPUT_EVENT_FMT = "qqHHi"
+INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
+
+CHORD_COUNT = 4
+CHORD_WINDOW_SEC = 3.5
+COOLDOWN_SEC = 5.0
+MAX_REPORTS = 20
+REPORT_ROOT = Path("/var/lib/nx809j/bugreports")
+
+
+def find_volume_devices() -> dict[str, Path]:
+    """Find evdev paths for pmic_resin (Vol-) and gpio-keys (Vol+)."""
+    found: dict[str, Path] = {}
+    for ev_dir in sorted(glob.glob("/sys/class/input/event*")):
+        name_path = Path(ev_dir) / "device" / "name"
+        try:
+            name = name_path.read_text().strip()
+        except OSError:
+            continue
+        if name in ("pmic_resin", "gpio-keys"):
+            dev_node = Path("/dev/input") / Path(ev_dir).name
+            if dev_node.exists():
+                found[name] = dev_node
+    return found
+
+
+def vibrate(duration_ms: int, intensity: float = 1.0) -> None:
+    try:
+        subprocess.run(
+            [
+                "busctl",
+                "call",
+                "org.hapticd",
+                "/org/hapticd/Haptics",
+                "org.hapticd.Haptics1",
+                "Vibrate",
+                "sud",
+                "",
+                str(duration_ms),
+                str(intensity),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=1.0,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def run_cmd(cmd: list[str], timeout: float = 5.0, env: dict[str, str] | None = None) -> str:
+    try:
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
+        return res.stdout
+    except subprocess.TimeoutExpired:
+        return f"<timeout after {timeout}s: {' '.join(cmd)}>\n"
+    except Exception as exc:
+        return f"<error running {' '.join(cmd)}: {exc}>\n"
+
+
+def read_text_safe(path: str | Path) -> str:
+    try:
+        return Path(path).read_text(errors="replace").strip()
+    except OSError as exc:
+        return f"<unreadable: {exc}>"
+
+
+def collect_deniald_threads() -> str:
+    out = []
+    pids = run_cmd(["pgrep", "-x", "deniald"], timeout=2.0).strip().splitlines()
+    if not pids:
+        return "deniald: not running\n"
+    for pid in pids:
+        out.append(f"=== deniald PID {pid} ===")
+        out.append(f"cmdline: {read_text_safe(f'/proc/{pid}/cmdline').replace(chr(0), ' ')}")
+        for tid_dir in sorted(glob.glob(f"/proc/{pid}/task/*")):
+            tid = os.path.basename(tid_dir)
+            comm = read_text_safe(f"{tid_dir}/comm")
+            wchan = read_text_safe(f"{tid_dir}/wchan")
+            stat = read_text_safe(f"{tid_dir}/stat")
+            state = stat.split(")", 1)[1].strip().split()[0] if ")" in stat else "?"
+            out.append(f"  TID {tid} ({comm}) state={state} wchan={wchan}")
+            stack = read_text_safe(f"{tid_dir}/stack")
+            if stack and not stack.startswith("<unreadable"):
+                for line in stack.splitlines()[:8]:
+                    out.append(f"    {line}")
+    return "\n".join(out) + "\n"
+
+
+def collect_power_thermal() -> str:
+    lines = []
+    for label, path in [
+        ("capacity", "/sys/class/power_supply/qcom-battmgr-bat/capacity"),
+        ("status", "/sys/class/power_supply/qcom-battmgr-bat/status"),
+        ("current_now", "/sys/class/power_supply/qcom-battmgr-bat/current_now"),
+        ("voltage_now", "/sys/class/power_supply/qcom-battmgr-bat/voltage_now"),
+        ("temp", "/sys/class/power_supply/qcom-battmgr-bat/temp"),
+        ("suspend_success", "/sys/power/suspend_stats/success"),
+        ("suspend_fail", "/sys/power/suspend_stats/fail"),
+        ("last_failed_dev", "/sys/power/suspend_stats/last_failed_dev"),
+        ("last_failed_errno", "/sys/power/suspend_stats/last_failed_errno"),
+        ("loadavg", "/proc/loadavg"),
+        ("uptime", "/proc/uptime"),
+    ]:
+        lines.append(f"{label}: {read_text_safe(path)}")
+    lines.append("\n--- thermal zones ---")
+    for tz in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+        t_type = read_text_safe(f"{tz}/type")
+        t_temp = read_text_safe(f"{tz}/temp")
+        lines.append(f"{os.path.basename(tz)} ({t_type}): {t_temp}")
+    return "\n".join(lines) + "\n"
+
+
+def notify_user(title: str, body: str) -> None:
+    """Send a best-effort desktop notification to alarm's session (never blocks)."""
+    env = dict(os.environ)
+    env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+    env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/user/1000/bus"
+    try:
+        subprocess.run(
+            [
+                "runuser",
+                "-u",
+                "alarm",
+                "--",
+                "busctl",
+                "--user",
+                "call",
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                "susssasa{sv}i",
+                "Bug Report",
+                "0",
+                "utilities-terminal",
+                title,
+                body,
+                "0",
+                "0",
+                "5000",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=1.5,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def prune_old_reports() -> None:
+    if not REPORT_ROOT.exists():
+        return
+    dirs = sorted(
+        [p for p in REPORT_ROOT.iterdir() if p.is_dir() and p.name.startswith("bugreport-")],
+        key=lambda p: p.name,
+    )
+    for old in dirs[:-MAX_REPORTS]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def capture_bugreport(reason: str = "gesture") -> Path:
+    vibrate(50, 1.0)
+    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = REPORT_ROOT / f"bugreport-{ts}"
+    dest.mkdir(parents=True, exist_ok=True)
+    os.chmod(REPORT_ROOT, 0o755)
+    os.chmod(dest, 0o755)
+
+    print(f"nx809j-bugreport: capturing {dest} (reason={reason})", flush=True)
+
+    summary_parts = [
+        f"timestamp: {datetime.datetime.now().isoformat()}",
+        f"reason: {reason}",
+        f"kernel: {run_cmd(['uname', '-a'], timeout=2.0).strip()}",
+        "",
+        "=== Power & Thermal ===",
+        collect_power_thermal(),
+        "=== Memory ===",
+        run_cmd(["free", "-h"], timeout=2.0),
+        "=== Core Services ===",
+        run_cmd(
+            [
+                "systemctl",
+                "is-active",
+                "nx809j-denial",
+                "droidloom",
+                "fprintd",
+                "nx809j-sleep",
+                "nx809j-gamepad",
+                "hapticd",
+                "steinerd",
+            ],
+            timeout=3.0,
+        ),
+        "=== deniald Threads ===",
+        collect_deniald_threads(),
+        "=== Top Processes (by CPU) ===",
+        run_cmd(["ps", "-eo", "pid,ppid,stat,pcpu,pmem,rss,comm", "--sort=-pcpu"], timeout=3.0)[:6000],
+    ]
+    (dest / "summary.txt").write_text("\n".join(summary_parts))
+
+    (dest / "journal-denial.txt").write_text(
+        run_cmd(
+            ["journalctl", "-u", "nx809j-denial", "--since", "15 min ago", "-n", "2000", "--no-pager"],
+            timeout=6.0,
+        )
+    )
+
+    (dest / "journal-system.txt").write_text(
+        run_cmd(
+            ["journalctl", "-b", "--since", "10 min ago", "-n", "1500", "--no-pager"],
+            timeout=6.0,
+        )
+    )
+
+    (dest / "dmesg.txt").write_text(
+        run_cmd(["dmesg", "-T", "--color=never"], timeout=5.0)[-200000:]
+    )
+
+    drm_parts = []
+    for p in sorted(glob.glob("/sys/class/drm/card*/status")):
+        drm_parts.append(f"{p}: {read_text_safe(p)}")
+    for p in sorted(glob.glob("/sys/class/backlight/*/brightness")):
+        drm_parts.append(f"{p}: {read_text_safe(p)}")
+    drm_parts.append("\n=== /proc/bus/input/devices ===")
+    drm_parts.append(read_text_safe("/proc/bus/input/devices"))
+    (dest / "drm-and-input.txt").write_text("\n".join(drm_parts) + "\n")
+
+    audio_env = dict(os.environ)
+    audio_env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+    (dest / "audio.txt").write_text(
+        run_cmd(["runuser", "-u", "alarm", "--", "wpctl", "status"], timeout=4.0, env=audio_env)
+    )
+
+    # Make everything readable by alarm
+    for f in dest.iterdir():
+        try:
+            os.chmod(f, 0o644)
+        except OSError:
+            pass
+
+    prune_old_reports()
+
+    # Distinct double buzz + visual notification on completion
+    vibrate(60, 1.0)
+    time.sleep(0.14)
+    vibrate(60, 1.0)
+    notify_user("Bug report saved", f"Saved to {dest.name} (/var/lib/nx809j/bugreports)")
+    print(f"nx809j-bugreport: saved {dest}", flush=True)
+    return dest
+
+
+def watch_loop() -> None:
+    devs = find_volume_devices()
+    if "pmic_resin" not in devs or "gpio-keys" not in devs:
+        print(f"nx809j-bugreport: waiting for volume devices (found: {devs})", flush=True)
+        while "pmic_resin" not in devs or "gpio-keys" not in devs:
+            time.sleep(1.0)
+            devs = find_volume_devices()
+
+    fds: dict[int, str] = {}
+    for name, path in devs.items():
+        fd = os.open(str(path), os.O_RDONLY | os.O_NONBLOCK)
+        fds[fd] = name
+        print(f"nx809j-bugreport: watching {name} ({path})", flush=True)
+
+    vol_up_down = False
+    vol_down_down = False
+    chord_active = False
+    chord_times: collections.deque[float] = collections.deque(maxlen=CHORD_COUNT)
+    last_capture = 0.0
+
+    try:
+        while True:
+            rlist, _, _ = select.select(list(fds.keys()), [], [], None)
+            now = time.monotonic()
+            for fd in rlist:
+                try:
+                    data = os.read(fd, INPUT_EVENT_SIZE * 16)
+                except BlockingIOError:
+                    continue
+                except OSError as exc:
+                    print(f"nx809j-bugreport: read error on {fds[fd]}: {exc}", file=sys.stderr, flush=True)
+                    return
+
+                offset = 0
+                while offset + INPUT_EVENT_SIZE <= len(data):
+                    _, _, ev_type, code, value = struct.unpack_from(INPUT_EVENT_FMT, data, offset)
+                    offset += INPUT_EVENT_SIZE
+                    if ev_type != EV_KEY or value not in (0, 1):
+                        continue
+                    if code == KEY_VOLUMEUP:
+                        vol_up_down = value == 1
+                    elif code == KEY_VOLUMEDOWN:
+                        vol_down_down = value == 1
+                    else:
+                        continue
+
+                    if vol_up_down and vol_down_down:
+                        if not chord_active:
+                            chord_active = True
+                            chord_times.append(now)
+                            if (
+                                len(chord_times) == CHORD_COUNT
+                                and (chord_times[-1] - chord_times[0]) <= CHORD_WINDOW_SEC
+                                and (now - last_capture) >= COOLDOWN_SEC
+                            ):
+                                chord_times.clear()
+                                last_capture = now
+                                capture_bugreport("4x-vol-chord")
+                    elif not vol_up_down and not vol_down_down:
+                        chord_active = False
+    finally:
+        for fd in fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="NX809J diagnostic capture daemon")
+    parser.add_argument("--now", action="store_true", help="Capture a diagnostic snapshot immediately and exit")
+    args = parser.parse_args()
+    if args.now:
+        capture_bugreport("manual")
+        return 0
+    watch_loop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

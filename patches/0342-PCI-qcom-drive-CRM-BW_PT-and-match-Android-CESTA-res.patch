@@ -1,0 +1,286 @@
+From 3905746669b53a4572ee9fbc4b8720cd80fe956d Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:41:01 +0100
+Subject: [PATCH] PCI: qcom: drive CRM BW_PT and match Android CESTA resume
+ order
+
+Add crm_write_hw_bw_pt() in crm.c and drive Kaanapali pcie_crm_hw_0 BCM pass-through votes (MC0/SH0/SH1/SN4/ACV) for D0/DRV/D3cold so DDR collapses in L1ss sleep while hardware serves Wi-Fi DMA wakes. Match Android msm_pcie_drv_resume order by voting D0 before PHY DRV exit (pipe_clk), catch any unsettled SM state (pc != 0x18), and require LTSSM L0 before returning.
+
+Co-Authored-By: Antigravity <noreply@google.com>
+---
+ drivers/pci/controller/dwc/pcie-qcom.c | 109 ++++++++++++++++++++-----
+ drivers/soc/qcom/crm.c                 |  49 +++++++++--
+ include/soc/qcom/crm.h                 |   6 ++
+ 3 files changed, 134 insertions(+), 30 deletions(-)
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index 94074536c36b..1a73c713dc3b 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -1535,6 +1535,54 @@ enum qcom_pcie_cesta_state {
+  * PERF_OL levels: 0 off, 1 L1ss sleep, 2 + n Gen n + 1. Power state 0 of the
+  * HW DRV is the link sleeping in L1ss, power state 1 the link active.
+  */
++static bool cesta_bw_pt = true;
++module_param(cesta_bw_pt, bool, 0644);
++MODULE_PARM_DESC(cesta_bw_pt, "Drive PCIe CRM BW_PT BCM votes for CESTA (default: true)");
++
++static void qcom_pcie_cesta_cache_bw_pt(struct qcom_pcie *pcie,
++					enum qcom_pcie_cesta_state state)
++{
++	/*
++	 * Kaanapali pcie_crm_hw_0 BCM pass-through slots (decoded from vendor
++	 * icc-bcm-voter.ko + pcie_crm_hw_drv_0 capture):
++	 *   0: MC0, 1: SH0, 2: SH1, 3: SN4, 5: ACV (4 = IP0 unused by PCIe).
++	 * Active vote = commit|valid|x<<14|y; zero vote = commit|valid (0x60000000).
++	 * D0: states 0 & 1 active; DRV: state 0 zero (L1ss sleep), state 1 active;
++	 * D3cold: all states zero.
++	 */
++	static const struct {
++		u32 res;
++		u32 active;
++	} slots[] = {
++		{ 0, 0x60004001 }, /* MC0 */
++		{ 1, 0x60004001 }, /* SH0 */
++		{ 2, 0x60000001 }, /* SH1 */
++		{ 3, 0x60004001 }, /* SN4 */
++		{ 5, 0x60000000 }, /* ACV */
++	};
++	struct qcom_pcie_cesta *c = &pcie->cesta;
++	bool st0_active = (state == QCOM_PCIE_CESTA_D0);
++	bool st1_active = (state == QCOM_PCIE_CESTA_D0 ||
++			   state == QCOM_PCIE_CESTA_DRV);
++	int i, st;
++
++	for (i = 0; i < ARRAY_SIZE(slots); i++) {
++		for (st = 0; st < 5; st++) {
++			u32 val = 0;
++
++			if (cesta_bw_pt) {
++				if (st == 0 && st0_active)
++					val = slots[i].active;
++				else if (st == 1 && st1_active)
++					val = slots[i].active;
++				else
++					val = 0x60000000;
++			}
++			crm_write_hw_bw_pt(c->crm, c->drv, st, slots[i].res, val);
++		}
++	}
++}
++
+ static int qcom_pcie_cesta_vote(struct qcom_pcie *pcie,
+ 				enum qcom_pcie_cesta_state state)
+ {
+@@ -1555,6 +1603,7 @@ static int qcom_pcie_cesta_vote(struct qcom_pcie *pcie,
+ 		break;
+ 	}
+ 
++	qcom_pcie_cesta_cache_bw_pt(pcie, state);
+ 	ret = crm_write_hw_perf_ol(c->crm, c->drv, 0, c->drv, sleep);
+ 	if (!ret)
+ 		ret = crm_write_hw_perf_ol(c->crm, c->drv, 1, c->drv, active);
+@@ -1860,20 +1909,27 @@ static int qcom_pcie_cesta_resume(struct qcom_pcie *pcie)
+ 	}
+ 
+ 	/*
+-	 * If the host resumed during the ~3.5 ms window while the CESTA SM
+-	 * was ramping down (pc 0x0e, 4->1), genpd_resume_noirq just re-enabled
+-	 * gcc_pcie_0_gdsc and stalled the CRM VCD sequencer. Release clocks
+-	 * and GDSC briefly (before turning PHY refclk back on) so the
+-	 * sequencer finishes 4->1 cleanly, then re-enable them.
++	 * If the host resumed while the CESTA SM was still ramping down to
++	 * settled sleep (pc 0x18) — e.g. at pc 0x08 or pc 0x0e after an
++	 * endpoint wake or brief sleep — genpd_resume_noirq just re-enabled
++	 * gcc_pcie_0_gdsc and stalled the ramp-down / CRM VCD sequencer.
++	 * Release clocks and GDSC briefly (before turning PHY refclk back on)
++	 * so the SM reaches pc 0x18 and VCD0 settles cleanly, then re-enable.
+ 	 */
+-	if ((readl(c->sm + 0x1088) & 0xff) == 0x0e) {
++	val = readl(c->sm + 0x1088) & 0xff;
++	if (val != 0x18) {
+ 		struct generic_pm_domain *genpd = dev->pm_domain ?
+ 			pd_to_genpd(dev->pm_domain) : NULL;
+ 
+-		dev_warn(dev, "CESTA: resume caught SM at pc 0x0e, releasing GDSC/clks to settle\n");
++		dev_warn(dev, "CESTA: resume caught SM at pc 0x%02x, releasing GDSC/clks to settle\n",
++			 val);
+ 		clk_bulk_disable_unprepare(res->num_clks, res->clks);
+ 		if (genpd && genpd->power_off)
+ 			genpd->power_off(genpd);
++		if (readl_poll_timeout_atomic(c->sm + 0x1088, val,
++					      (val & 0xff) == 0x18, 100, 30000))
++			dev_warn(dev, "CESTA: SM did not reach pc 0x18 before resume (now %#x)\n",
++				 val);
+ 		crm_hw_drv_wait_settled(c->crm, c->drv, 30000);
+ 		if (genpd && genpd->power_on)
+ 			genpd->power_on(genpd);
+@@ -1884,33 +1940,42 @@ static int qcom_pcie_cesta_resume(struct qcom_pcie *pcie)
+ 		}
+ 	}
+ 
+-	list_for_each_entry(port, &pcie->ports, list) {
+-		ret = phy_notify_state(port->phy, exit);
+-		if (ret)
+-			dev_err(dev, "CESTA: PHY did not leave DRV: %d\n", ret);
+-	}
+-
+ 	/* Debug, while CESTA is new: where the SM is when the system resumes. */
+ 	qcom_pcie_cesta_dump(pcie, "resume entry");
+ 
+-	/* Wake the link first, then vote D0: the SM finishes its own wake. */
+-	writel(readl(pcie->parf + PARF_PM_CTRL) | REQ_NOT_ENTR_L1,
+-	       pcie->parf + PARF_PM_CTRL);
+-	if (readl_poll_timeout_atomic(pcie->parf + PARF_LTSSM, val,
+-				      FIELD_GET(PARF_LTSSM_STATE_MASK, val) == DW_PCIE_LTSSM_L0,
+-				      100, 20000))
+-		dev_err(dev, "CESTA: link did not leave L1, LTSSM %#x\n", val);
++	/*
++	 * Match Android's msm_pcie_drv_resume order: vote D0 (PERF_OL + BW_PT)
++	 * while pipe_clk / PHY DRV exit are still off so the CESTA sequencer
++	 * owns the clock mux until D0 completes; only then exit PHY DRV.
++	 */
+ 	ret = qcom_pcie_cesta_vote(pcie, QCOM_PCIE_CESTA_D0);
+ 	if (ret == -ETIMEDOUT)
+ 		ret = qcom_pcie_cesta_unstick_d0(pcie);
+-	writel(readl(pcie->parf + PARF_PM_CTRL) & ~REQ_NOT_ENTR_L1,
+-	       pcie->parf + PARF_PM_CTRL);
++
++	list_for_each_entry(port, &pcie->ports, list) {
++		int phy_ret = phy_notify_state(port->phy, exit);
++
++		if (phy_ret)
++			dev_err(dev, "CESTA: PHY did not leave DRV: %d\n", phy_ret);
++	}
+ 
+ 	writel(0, pcie->parf + PARF_CESTA_L1SS_SLEEP);
+ 	msm_gpio_wakeup_set(c->clkreq_pin, false);
+ 	writel(0, c->pdc + PCIE_PDC_MAP);
+ 	writel(PCIE_PDC_CFG_FALLING, c->pdc + PCIE_PDC_CFG);
+ 
++	/* Wake the link to L0 before the endpoint driver touches BAR0. */
++	writel(readl(pcie->parf + PARF_PM_CTRL) | REQ_NOT_ENTR_L1,
++	       pcie->parf + PARF_PM_CTRL);
++	if (!ret && readl_poll_timeout_atomic(pcie->parf + PARF_LTSSM, val,
++					      FIELD_GET(PARF_LTSSM_STATE_MASK, val) == DW_PCIE_LTSSM_L0,
++					      100, 50000)) {
++		dev_err(dev, "CESTA: link did not reach L0 after D0, LTSSM %#x\n", val);
++		ret = -ETIMEDOUT;
++	}
++	writel(readl(pcie->parf + PARF_PM_CTRL) & ~REQ_NOT_ENTR_L1,
++	       pcie->parf + PARF_PM_CTRL);
++
+ 	/* The endpoint's driver touches the link right after this. */
+ 	if (readl_poll_timeout(pcie->parf + PARF_LTSSM, val,
+ 			       qcom_pcie_link_up(pcie->pci), 1000, 100000)) {
+diff --git a/drivers/soc/qcom/crm.c b/drivers/soc/qcom/crm.c
+index ecb29304f6ab..76941f0072d2 100644
+--- a/drivers/soc/qcom/crm.c
++++ b/drivers/soc/qcom/crm.c
+@@ -320,6 +320,7 @@ struct crm_hw_drv {
+ 	u32 drv_id;
+ 	spinlock_t lock;
+ 	u32 (*perf_ol)[MAX_HW_DRV_PWR_STATES];
++	u32 (*bw_pt)[MAX_HW_DRV_PWR_STATES];
+ 	u32 num_perf_ol;
+ 	u32 num_bw_pt;
+ };
+@@ -814,6 +815,36 @@ int crm_write_hw_perf_ol(const struct device *dev, u32 drv_id, u32 pwr_state,
+ }
+ EXPORT_SYMBOL_GPL(crm_write_hw_perf_ol);
+ 
++/**
++ * crm_write_hw_bw_pt() - Cache a HW DRV's BW_PT vote for one power state
++ * @dev: CRM device
++ * @drv_id: HW DRV number
++ * @pwr_state: Power state of the HW client
++ * @resource_idx: BW_PT node index
++ * @data: Encoded BCM command (0 or valid+commit bits with x/y votes)
++ *
++ * The vote takes effect with the next crm_write_hw_pwr_states().
++ *
++ * Return: 0 on success, -EINVAL for a bad DRV, state or resource index.
++ */
++int crm_write_hw_bw_pt(const struct device *dev, u32 drv_id, u32 pwr_state,
++		       u32 resource_idx, u32 data)
++{
++	struct crm_hw_drv *hw = crm_find_hw_drv(dev, drv_id);
++	unsigned long flags;
++
++	if (!hw || !hw->bw_pt || pwr_state >= MAX_HW_DRV_PWR_STATES ||
++	    resource_idx >= hw->num_bw_pt)
++		return -EINVAL;
++
++	spin_lock_irqsave(&hw->lock, flags);
++	hw->bw_pt[resource_idx][pwr_state] = data;
++	spin_unlock_irqrestore(&hw->lock, flags);
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(crm_write_hw_bw_pt);
++
+ /**
+  * crm_write_hw_pwr_states() - Apply a HW DRV's cached votes
+  * @dev: CRM device
+@@ -863,17 +894,13 @@ int crm_write_hw_pwr_states(const struct device *dev, u32 drv_id)
+ 				       crm_hw_offset(crm, desc->hw_drv_perf_ol_vcd_regs,
+ 						     drv_id, r, st, ch));
+ 
+-	/*
+-	 * BW_PT slots stay empty: the bandwidth commands go through the
+-	 * interconnect driver's own votes for now. Android writes BCM commands
+-	 * here; the CRM keeps the link's bandwidth then, which is the next step.
+-	 */
+ 	if (desc->crm_capability & BW_PT_VOTING_CAPABLE)
+ 		for (r = 0; r < hw->num_bw_pt; r++)
+ 			for (st = 0; st < MAX_HW_DRV_PWR_STATES; st++)
+-				writel_relaxed(0, crm_hw_offset(crm,
+-						desc->hw_drv_bw_pt_vote_vcd_regs,
+-						drv_id, r, st, ch));
++				writel_relaxed(hw->bw_pt ? hw->bw_pt[r][st] : 0,
++					       crm_hw_offset(crm,
++							     desc->hw_drv_bw_pt_vote_vcd_regs,
++							     drv_id, r, st, ch));
+ 
+ 	writel(BIT(ch), sw);
+ 	ret = readl_poll_timeout_atomic(status, val, val & BIT(ch), 100,
+@@ -943,6 +970,12 @@ static int crm_probe_hw_drvs(struct crm_drv_top *crm, u32 crm_cfg, u32 crm_cfg_2
+ 					   sizeof(*hw->perf_ol), GFP_KERNEL);
+ 		if (!hw->perf_ol)
+ 			return -ENOMEM;
++		if (crm->desc->crm_capability & BW_PT_VOTING_CAPABLE) {
++			hw->bw_pt = devm_kcalloc(crm->dev, hw->num_bw_pt ?: 1,
++						 sizeof(*hw->bw_pt), GFP_KERNEL);
++			if (!hw->bw_pt)
++				return -ENOMEM;
++		}
+ 	}
+ 	crm->num_hw_drvs = n;
+ 
+diff --git a/include/soc/qcom/crm.h b/include/soc/qcom/crm.h
+index 96e556e0c204..708d5bd03bee 100644
+--- a/include/soc/qcom/crm.h
++++ b/include/soc/qcom/crm.h
+@@ -50,6 +50,8 @@ int crm_write_bw_pt_vote(const struct device *dev, u32 drv_id, const struct crm_
+ struct device *crm_get(const struct device *dev);
+ int crm_write_hw_perf_ol(const struct device *dev, u32 drv_id, u32 pwr_state,
+ 			 u32 resource_idx, u32 level);
++int crm_write_hw_bw_pt(const struct device *dev, u32 drv_id, u32 pwr_state,
++		       u32 resource_idx, u32 data);
+ int crm_write_hw_pwr_states(const struct device *dev, u32 drv_id);
+ int crm_hw_drv_switch_pending(const struct device *dev, u32 drv_id);
+ int crm_hw_drv_wait_settled(const struct device *dev, u32 drv_id, u32 timeout_us);
+@@ -76,6 +78,10 @@ static inline int crm_write_hw_perf_ol(const struct device *dev, u32 drv_id,
+ 				       u32 pwr_state, u32 resource_idx, u32 level)
+ { return -ENODEV; }
+ 
++static inline int crm_write_hw_bw_pt(const struct device *dev, u32 drv_id,
++				     u32 pwr_state, u32 resource_idx, u32 data)
++{ return -ENODEV; }
++
+ static inline int crm_write_hw_pwr_states(const struct device *dev, u32 drv_id)
+ { return -ENODEV; }
+ 
+-- 
+2.56.1
+
