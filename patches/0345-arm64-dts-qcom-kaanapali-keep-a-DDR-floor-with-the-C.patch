@@ -1,0 +1,101 @@
+From 9550b6b1105205ae41013e04eab910decc85cf18 Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 19:34:29 +0100
+Subject: [PATCH] arm64: dts: qcom: kaanapali: keep a DDR floor with the CPU
+ LLCC vote
+
+Android pairs each CPU-to-LLCC bandwidth step with a DDR floor
+(qcom,llcc-ddr-vote), so memory comes up with the cache instead of
+waiting for the LLCC monitor to see DDR traffic. Give both CPU bwmons a
+second interconnect path, LLCC -> EBI1, and two-value operating points
+from Android's map (LLCC 282/350 MHz keep DDR at 547 MHz, 533 -> 1555,
+605.6 -> 2092, 806 -> 3187, 933 -> 3686, 1066 -> 4224, 1211 -> 4780,
+1350 -> 5333). The OPP core sets every path of the chosen step.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/kaanapali.dtsi | 30 ++++++++++++++++---------
+ 1 file changed, 19 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali.dtsi b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+index f21f9891a8fd..0ceb8beb0221 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali.dtsi
++++ b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+@@ -7659,47 +7659,53 @@ pmu@310b3400 {
+ 			interrupts = <GIC_SPI 581 IRQ_TYPE_LEVEL_HIGH>;
+ 
+ 			interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+-					 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
++					 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>,
++					<&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ACTIVE_ONLY>;
+ 
+ 			operating-points-v2 = <&cpu_bwmon_opp_table>;
+ 
++			/*
++			 * Each step votes the LLCC and, as Android's llcc-ddr-vote
++			 * map does, a DDR floor that keeps memory up with the cache.
++			 */
+ 			cpu_bwmon_opp_table: opp-table {
+ 				compatible = "operating-points-v2";
+ 
+ 				opp-0 {
+-					opp-peak-kBps = <4512000>;
++					opp-peak-kBps = <4512000 2188000>;
+ 				};
+ 
+ 				opp-1 {
+-					opp-peak-kBps = <5600000>;
++					opp-peak-kBps = <5600000 2188000>;
+ 				};
+ 
+ 				opp-2 {
+-					opp-peak-kBps = <8528000>;
++					opp-peak-kBps = <8528000 6220000>;
+ 				};
+ 
+ 				opp-3 {
+-					opp-peak-kBps = <9689600>;
++					opp-peak-kBps = <9689600 8368000>;
+ 				};
+ 
+ 				opp-4 {
+-					opp-peak-kBps = <12896000>;
++					opp-peak-kBps = <12896000 12748000>;
+ 				};
+ 
+ 				opp-5 {
+-					opp-peak-kBps = <14928000>;
++					opp-peak-kBps = <14928000 14744000>;
+ 				};
+ 
+ 				opp-6 {
+-					opp-peak-kBps = <17056000>;
++					opp-peak-kBps = <17056000 16896000>;
+ 				};
+ 
+ 				opp-7 {
+-					opp-peak-kBps = <19376000>;
++					opp-peak-kBps = <19376000 19120000>;
+ 				};
+ 
+ 				opp-8 {
+-					opp-peak-kBps = <21600000>;
++					opp-peak-kBps = <21600000 21332000>;
+ 				};
+ 			};
+ 		};
+@@ -7712,7 +7718,9 @@ pmu@310b7400 {
+ 			interrupts = <GIC_SPI 581 IRQ_TYPE_LEVEL_HIGH>;
+ 
+ 			interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+-					 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
++					 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>,
++					<&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ACTIVE_ONLY>;
+ 
+ 			operating-points-v2 = <&cpu_bwmon_opp_table>;
+ 		};
+-- 
+2.56.1
+
