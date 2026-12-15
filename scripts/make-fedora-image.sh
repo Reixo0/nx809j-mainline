@@ -56,6 +56,7 @@ PACKAGES=(fedora-release fedora-repos dnf5 rpm bash coreutils shadow-utils passw
   dosfstools e2fsprogs
   # The phone, Larks, its services and apps
   linux-nx809j nx809j-device larks-nx809j larks-phone-nx809j larks-apps-nx809j
+  nx809j-voicegen # recommended only, and weak dependencies are off
   xdg-user-dirs kitty firefox mobile-config-firefox iris-vaapi
   # Hardware
   mesa-dri-drivers mesa-vulkan-drivers pipewire pipewire-pulseaudio pipewire-alsa
