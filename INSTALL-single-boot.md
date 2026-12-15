@@ -12,7 +12,8 @@ It is early work. Read the whole page first, and keep your backups.
 - Firmware base **REDMAGICOS 11.0.18** (UN or GB). A custom ROM built on that
   base (EvolutionX for the NX809J requires 11.0.18_GB) is fine: Linux uses the
   firmware partitions underneath, not the ROM.
-- A PC with `fastboot` (Android platform tools) and a USB cable.
+- **Super Fastboot** (Canoe) installed on the phone, and a PC with `fastboot`
+  (Android platform tools) and a USB cable.
 - From the release: `Mu-nx809j-boot.img` (the UEFI firmware that starts
   Linux) and `userdata.img` (Fedora and Larks, about 2.5 GB).
 - **Backups.** Everything on the phone's internal storage is erased: photos,
@@ -25,8 +26,10 @@ firmware partitions stay as they are, and Linux only reads them.
 
 ## Install
 
-1. Turn the phone off. Hold **Volume Down + Power** until the fastboot screen
-   appears, and connect it to the PC.
+1. Open **Super Fastboot**: the stock fastboot mode cannot write these
+   partitions. Turn the phone off, then turn it on while holding **Volume
+   Up**. In the boot menu that appears, choose **Super Fastboot** (Volume
+   keys to move, Power to choose), and connect the phone to the PC.
 2. Check that the PC sees it:
 
    ```sh
