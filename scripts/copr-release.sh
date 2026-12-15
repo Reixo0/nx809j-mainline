@@ -42,12 +42,14 @@ pushed() {
 
 # worktree REPO DIR REF: a clean, detached checkout of REF in DIR
 worktree() {
+  # Resolve REF in REPO: inside an existing worktree "HEAD" is its own.
+  local rev; rev=$(git -C "$1" rev-parse --verify "$3^{commit}")
   if [[ -e $2/.git ]]; then
-    git -C "$2" checkout -q --detach --force "$3"
+    git -C "$2" checkout -q --detach --force "$rev"
     git -C "$2" clean -qfdx -e /out/ -e /linux/ -e /tools
   else
     git -C "$1" worktree prune
-    git -C "$1" worktree add -q --detach "$2" "$3"
+    git -C "$1" worktree add -q --detach "$2" "$rev"
   fi
 }
 
