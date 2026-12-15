@@ -1,94 +1,187 @@
 # Mainline Linux on the Nubia RedMagic 11 Pro (NX809J)
 
-SoC: Snapdragon 8 Elite Gen 5 — upstream **Kaanapali** (SM8850), downstream `canoe`,
-`soc_id` 660 rev 2.0, board-id 8 (MTP-derived). Panel: BF375 Raydium RM692H5,
-1216×2688, DSC command mode.
+Fedora with a mainline kernel and the [Larks](https://github.com/Reixo0/larks)
+phone shell on the RedMagic 11 Pro: a phone you use every day, that also runs
+Android apps (LarksDroid), Steam games and a desktop on an external display.
 
-## Layout
+SoC: Snapdragon 8 Elite Gen 5, upstream **Kaanapali** (SM8850), downstream
+`canoe`. Panel: BF375 Raydium RM692H5, 1216×2688, DSC command mode, up to 144 Hz.
+
+It is early work by one person: most of the phone works (see the
+[status](#status) below), some things are rough, and installing it can go
+wrong. Keep backups.
+
+## Install
+
+Two ways, both need an unlocked bootloader, firmware base REDMAGICOS 11.0.18
+and Canoe's Super Fastboot:
+
+- **Linux only:** Linux replaces Android, its data partition becomes Linux's.
+  Follow [INSTALL-single-boot.md](INSTALL-single-boot.md). Prebuilt images are
+  not published yet; `scripts/make-fedora-image.sh` builds them
+  (`SINGLE_BOOT=1`).
+- **Next to Android:** Android stays the default and Linux starts from the
+  Canoe boot menu or a "reboot to Linux" in either system. How it fits
+  together: [uefi/README.md](uefi/README.md#dual-boot-with-canoe). There is no
+  step-by-step guide for this one.
+
+Updates come as Fedora packages from the
+[nx809j COPR repository](https://copr.fedorainfracloud.org/coprs/reixo/nx809j/):
+the kernel, the device files, Larks and its apps. `dnf upgrade` keeps the last
+three kernels, each with its own entry in the boot menu.
+
+Android's firmware stays on the phone and Linux only reads it: at first boot
+Linux imports what it needs (Wi-Fi, modem, audio DSP, cameras, the voice
+profile) from the phone's own partitions. None of it is in this repository.
+
+## Status
+
+What works on the current kernel. "Untested" means nobody has tried it yet,
+not that it is known broken.
+
+### Boot
+- [x] Mu-Silicium (UEFI) and systemd-boot start Linux, from `boot_a` (Linux
+  only) or through Canoe's `linux-abl` entry (next to Android), which sets up
+  KeyMint for the fingerprint
+- [x] The kernel takes over the bootloader's picture without a blank
+  (patches 0253-0258); quiet boot, only systemd's status lines
+- [x] `reboot bootloader` / `recovery` reach the bootloader (patch 0122)
+- [x] Crash logs survive a reset (ramoops), a hung system leaves a panic dump
+
+### Display and graphics
+- [x] MSM DRM with `panel-raydium-rm692h5` (DSC), brightness, blank/unblank
+- [x] 60, 90, 120 and 144 Hz, switched live without a modeset (patches
+  0060-0066, 0299): 144 Hz while touched or scrolling, 60 Hz when still or
+  playing video
+- [x] GPU: Adreno 840, Mesa freedreno GLES 3.2 and Turnip Vulkan 1.4
+- [x] External display over USB-C: DisplayPort alternate mode with audio
+  (patches 0219-0221, 0226-0228)
+
+### Video
+- [x] Hardware video decoding (iris, patches 0261-0295): H.264 and HEVC
+  through V4L2 and our FFmpeg/VA-API packages, and for Android apps; about
+  20 % less power than software decoding
+- [x] YouTube fullscreen at about 1.4 W (stock Android: about 1.3 W)
+
+### Input
+- [x] Touchscreen: Synaptics S3910 on SPI, multitouch
+- [x] Buttons: power, volume, game mode slider (its action is set in Phone
+  Settings: flashlight, camera or an app)
+- [x] Shoulder triggers: two AW96205 capacitive sensors, one gamepad
+- [x] Haptics: AW86938 with the stock clicks (patches 0327-0328)
+- [x] Fingerprint (Goodix ultrasonic, under the screen): enrol and unlock
+  through Android's own trusted app, as fast as on Android (patches
+  0229-0230, 0341, 0346-0347). Only when booted through Canoe's `linux-abl`
+  entry or from `boot_a`, where the bootloader sets up KeyMint
+
+### Sleep and power
+- [x] s2idle with Wi-Fi kept connected (CESTA holds the link, patches
+  0304-0345): woken by Wi-Fi packets, calls, messages, alarms, Bluetooth and
+  the power key. Overnight about 1.5 % an hour with Wi-Fi on
+- [x] Memory follows the load (LLCC bandwidth monitor, patches 0344-0345)
+- [x] Battery and charging (battmgr), cpufreq up to 4.61 GHz, thermal
+  throttling
+- [x] Fan and liquid cooling pump, as thermal cooling devices
+- [ ] Deep CPU idle while awake: stable for minutes, but disabled (costs more
+  than it saves with the menu governor, and was linked to resets)
+- [ ] CX collapse in sleep with Wi-Fi on (the Wi-Fi chip holds its clock)
+
+### Audio
+- [x] Speakers: two AW88461 amplifiers with the stock tuning
+- [x] Microphones: bottom mic and headset mic
+- [x] Headphones (3.5 mm, HiFi mode) and headsets, with the jack switch and
+  headset buttons; outputs switch on plug and unplug
+- [x] Earpiece in calls
+- [x] Per-kind volume (media, notifications, ringtone, alarm, calls)
+- [x] USB audio and Bluetooth audio (A2DP, AAC)
+
+### Connectivity
+- [x] Wi-Fi: Qualcomm "peach" (WCN7880) with ath12k, about 475/280 Mbit/s;
+  wake-on-WLAN
+- [x] Bluetooth (the combo's Brahma half, as a WCN7860), links kept across
+  sleep
+- [x] Modem: LTE and 5G NR, mobile data through IPA v5.5
+- [x] Voice calls with speech both ways, SMS (receiving tested; sending
+  untested on purpose)
+- [x] GNSS (QMI LOC through geoclue)
+- [x] NFC: ST54L over I2C (patches 0248-0251, 0303), used by Android apps
+- [x] USB-C: device and host mode on its own, USB 3 at 10 Gbit/s
+- [ ] Modem crash recovery: restarting the modem resets the phone, so a
+  crashed modem stays down until reboot (you get a notification)
+
+### Cameras
+- [x] All four cameras with Android's stock
+  tuning (colour, white balance, lens shading), photos and preview, autofocus
+  on the main camera
+- [ ] Preview noise in the dark; ultrawide colours less saturated than the
+  main camera
+
+### Lights and extras
+- [x] Nine RGB lights (AW22127): logo, game mode, triggers, fan zones, each on
+  its own, with effects per event (notifications, calls, charging)
+- [x] Rear flash (warm and cool LEDs) as a flashlight
+- [x] CDSP and the NPU (patch 0326)
+- [ ] IR blaster: the driver works, not enabled yet
+
+### Software
+- [x] Larks phone shell, its apps, Phone Settings
+- [x] Android apps in LarksDroid, with camera, GPS, sensors, notifications,
+  audio roles and hardware video
+- [x] Steam through FEX (x86 games) and Turnip, with a game menu
+
+## Repository layout
 
 | Path | What |
 |---|---|
-| `linux/` | Kernel checkout (its own git repo, not in this repo): the `nx809j` branch of [Reixo0/linux](https://github.com/Reixo0/linux), based on `next-20261022` |
-| `patches/` | That branch exported with `git format-patch` (regenerate and push the branch after kernel commits) |
-| `linux/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts` | Board DTS (derived from `kaanapali-qrd.dts`) |
+| `linux/` | Kernel checkout (its own git repo, not in this repo): the `nx809j` branch of [Reixo0/linux](https://github.com/Reixo0/linux), based on `next-20261022`. A rebase onto `next-20261215` is in testing on `nx809j-next1215` |
+| `patches/` | That branch exported with `git format-patch` |
 | `configs/nx809j.config` | Kconfig fragment merged over arm64 `defconfig` |
-| `initramfs/init` | Bring-up init: fb console + USB NCM telnet at 172.16.42.1 |
-| `firmware/nx809j-firmware.sh` | Copies the firmware Linux needs from the phone's rooted Android into the Linux partition ([firmware/README.md](firmware/README.md)) |
-| `scripts/dump-phone.sh` | Dump partitions, live DT, dmesg, debugfs, firmware via adb root |
-| `scripts/split-dtbs.py` | Split + decompile concatenated DTBs (vendor_boot, dtbo) |
-| `scripts/compare-regulators.py` | Diff RPMh regulator ranges: downstream live DT vs upstream dts |
-| `scripts/build.sh` | `config` / `kernel` / `dtbs` / `modules` / `all` (clang, `LLVM=1`) |
-| `scripts/pack-firmware.py` | Squash `.mdt` → `.mbn`, lay out `/lib/firmware/qcom/...` |
-| `shim/` | Boot shim placed in front of the kernel: merges ABL's memory/initrd/kaslr into our DTB (`shim/build.sh`, host test `shim/test-merge.c`) |
-| `scripts/mkboot.sh` | Build `out/boot.img` for flashing to `boot_a`: header v4, shim + kernel (gzip) + appended DTB, os_version 16.0.0/2026-08, AVB footer |
-| `probe/` | Tiny boot-path probes (PSCI off/reset), `probe/build.sh <name>` |
-| `scripts/boot.sh` | `fastboot boot out/boot.img` from superfastboot (RAM boot). **Never reaches the kernel** on this phone (see notes) |
-| `device/` | Distribution-neutral phone files (`device/rootfs`: services, rmtfs and modem setup, udev rules, UCM); see `device/README.md` |
-| `scripts/install-device-files.sh` | Install `device/rootfs`, all firmware and the modules into any systemd root filesystem |
-| `scripts/firmware-files.sh` | List of the phone's firmware files and where they come from (used by the two install scripts) |
-| `scripts/host-usb-nat.sh` | One-time (sudo): ufw NAT so the phone gets internet through the PC |
-| `scripts/install-modules.sh` | Install out/modules into the running phone's rootfs over SSH (needed for Wi-Fi/BT drivers) |
-| `audio/topology/Nubia-NX809J.m4`, `scripts/build-topology.sh` | AudioReach topology (DSP graph), built with the m4 library of [infiniti-mainline/audioreach-topology](https://github.com/infiniti-mainline/audioreach-topology) cloned to `tools/dl/infiniti-tplg`; packaged in `nx809j-device` (`fedora/rpm/nx809j-device.spec`) |
-| `scripts/install-wifi-firmware.sh` | Install the phone's Wi-Fi (and Bluetooth) firmware from dump/ into the running rootfs under ath12k's names |
-| `scripts/phone-sh.py` | Run a command in the busybox initramfs shell (172.16.42.1:23) |
-| `scripts/get-pstore.sh` | After a hang, from Android: save the previous kernel's ramoops log and tell if it was mainline |
-| `dump/` | Device dumps — **private** (IMEI/EFS in `modemst*`, `persist`, keys). Not in git. |
-| `out/panel/` | Panel drivers generated by linux-mdss-dsi-panel-driver-generator |
+| `device/` | The phone's own files (`device/rootfs`: services, sleep handling, modem and audio setup, udev rules, UCM); see [device/README.md](device/README.md) |
+| `audio/topology/` | AudioReach topology (DSP graph), built by `scripts/build-topology.sh` |
+| `fedora/` | RPM specs (kernel, device files, Larks, voice profile generator, codecs and tools), COPR build scripts |
+| `uefi/` | Mu-Silicium build and the dual-boot setup with Canoe; see [uefi/README.md](uefi/README.md) |
+| `firmware/` | How the phone's firmware is found and copied; see [firmware/README.md](firmware/README.md) |
+| `INSTALL-single-boot.md` | Linux-only install guide |
+| `RELEASE.md` | What must happen before images are published |
+| `scripts/build.sh` | Kernel build: `config` / `kernel` / `dtbs` / `modules` / `all` (clang, `LLVM=1`) |
+| `scripts/make-fedora-image.sh` | Build the Fedora images (`SINGLE_BOOT=1` for one `userdata.img`) |
+| `scripts/fedora-pkgs.sh`, `scripts/copr-release.sh` | Build the packages and release them to COPR |
+| `scripts/build-larks.sh` | Build Larks and its sister projects for the packages |
+| `scripts/install-device-files.sh` | Install `device/rootfs`, firmware and modules into a root file system |
+| `scripts/dump-phone.sh`, `scripts/split-dtbs.py`, `scripts/compare-regulators.py` | Bring-up tools: dump the phone from Android, split vendor DTBs, compare regulators |
+| `dump/` | Device dumps, **private** (IMEI, keys, vendor files). Not in git |
+| `shim/`, `probe/`, `initramfs/`, `scripts/mkboot.sh`, `scripts/boot.sh` | The first boot path through `boot.img` (see History); kept for reference |
 
-## Setup
+## Building
 
-Host tools: clang/LLVM (`LLVM=1` build, no cross gcc), `dtc`/`fdtget`,
-`adb`/`fastboot`, `lz4`, `cpio`, `mtools`, Python 3. Third-party pieces go
-under `tools/` (not in git):
+Host tools: clang/LLVM, `dtc`, `adb`/`fastboot`, Python 3. The kernel:
 
 ```bash
 git clone --depth=1 -b nx809j https://github.com/Reixo0/linux linux
-git clone --depth=1 https://android.googlesource.com/platform/system/tools/mkbootimg tools/mkbootimg
-git clone --depth=1 https://android.googlesource.com/platform/external/avb tools/avb
-git clone --depth=1 https://github.com/msm8916-mainline/linux-mdss-dsi-panel-driver-generator tools/panel-gen
+scripts/build.sh
 ```
 
-The kernel branch already carries all of `patches/`. To apply them to your
-own linux-next checkout instead (they are made against `next-20261022`):
+The branch already carries all of `patches/`. To apply them to your own
+linux-next checkout instead (they are made against `next-20261022`):
 
 ```bash
 git -C linux switch -c nx809j next-20261022 && git -C linux am ../patches/*.patch
 ```
 
-Static arm64 busybox: `bin/busybox.static` from Alpine's `busybox-static`
-apk (aarch64), extracted to `tools/dl/busybox/`. The kernel changes live on
-the `nx809j` branch of `linux/`.
+Packages and images: `scripts/fedora-pkgs.sh`, then
+`scripts/make-fedora-image.sh` (see the comments at the top of each). The
+firmware comes from the phone itself and is not redistributable.
 
-Device dumps and firmware come from the phone itself (`scripts/dump-phone.sh`,
-`scripts/pack-firmware.py`); they are not redistributable and stay out of git.
+## History
 
-## Workflow
+The port started in October 2026 with a `boot.img` in `boot_a` and a boot
+shim (`shim/`), because the stock bootloader passed its own device tree and
+`fastboot boot` never reached the kernel. Since November Linux starts through
+the Mu-Silicium UEFI port instead, and the shim and probes are no longer used.
+Arch Linux ARM and postmarketOS were dropped for Fedora on 2026-11-20. The
+shell started as a fork of Denial and was renamed Larks in December 2026.
 
-```bash
-scripts/build.sh            # first run also generates the config
-scripts/mkboot.sh
-scripts/boot.sh
-```
-
-If the board is alive you get kernel messages on screen and, once USB probes,
-the host sees an NCM network device with a raw shell on 172.16.42.1:23 (`nc`,
-no DHCP). Give the host side a static address once:
-
-```bash
-nmcli connection add type ethernet ifname <usb-iface> con-name nx809j-usb ipv4.method manual ipv4.addresses 172.16.42.2/24 ipv4.never-default yes ipv6.method ignore
-```
-
-then run commands with `scripts/phone-sh.py 'dmesg | tail'`.
-
-To recover: hold power ~15 s; the phone reboots into the untouched Android install.
-
-Read logs from a failed boot after returning to Android:
-
-```bash
-adb shell su -c 'cat /sys/fs/pstore/*'
-```
-
-## Notes / known unknowns for first boot
+### Notes from the first boots (October 2026)
 
 - **Boot path:** the stock fastboot refuses `boot`; use the efisp/gbl-chainload
   superfastboot (vol-up during boot). Header v2 images are rejected with
@@ -137,46 +230,6 @@ adb shell su -c 'cat /sys/fs/pstore/*'
 - **Reserved GPIOs:** 40-43, 74, 119-120, 144-147 (from downstream
   `qcom,gpios-reserved`). Touching them crashes the device.
 
-## Bring-up checklist
-
-- [x] Boots, framebuffer console visible (via shim, boot_a)
-- [x] RTC: the PMIC counter is read only from Linux; the UTC offset lives in 4 bytes of SDAM2 (0x7c, patch 0040), stored by the NTP sync / `hwclock -w`, so the clock is right from boot and RTC alarms wake from suspend
-- [x] Suspend: s2idle (`mem_sleep_default=s2idle`), woken by the power key or an RTC alarm; Wi-Fi, Bluetooth and the ADSP resume. PSCI "deep" returns at once on this firmware. Messages on the modem's GLINK edge, such as an incoming call, wake the system (patch 0223). FastRPC waits again for an invoke the freezer interrupted instead of sending it twice, which crashed the audio DSP on the first call after a suspend (patch 0222)
-- [x] UFS: all LUNs and partitions enumerate (nothing mounted yet)
-- [x] USB gadget networking, shell via `scripts/phone-sh.py`
-- [x] cpufreq via SCMI (cpucp mailbox built in): 384 MHz-3.63 GHz / 768 MHz-4.40 GHz, plus 4.51 and 4.61 GHz boost steps on the prime cores (enabled at boot by a tmpfiles entry; under sustained load the CPU firmware soon lowers the limit to about 4.26 GHz, at 38 °C)
-- [ ] pm8010 (SPMI1 SID 0xc/0xd) and pmd802x (SID 4) don't answer on SPMI
-- [x] Buttons: power + volume down (PMIC PON, `POWER_RESET_QCOM_PON=y`), volume up (GPIO 101), game slider (GPIO 97, `SW_PEN_INSERTED`, 1 = down)
-- [x] SoCCP (attached; pmic-glink lives here on Kaanapali) and ADSP (loaded from built-in firmware)
-- [x] Battery/charger via battmgr, USB-C via UCSI. Battery power is worked out from voltage and current (patch 0224); `nx809j-power` measures drain over a period, sleep included
-- [x] USB-C data roles (patches 0041-0059): pmic-glink/UCSI switches the controller between device mode (USB network shell to the PC) and host mode (game controllers, drives) on its own. SuperSpeed works: an NVMe enclosure enumerates at 10 Gbit/s and reads at about 530 MB/s. Needs a USB 3 cable; the cable in the box is USB 2 only, so the PC link stays at 480 Mbit/s. The GCC pipe clock input of the USB3 PHY was missing from `kaanapali.dtsi` (patch 0058). exFAT and NTFS (ntfs3) are modules
-- [ ] CDSP
-- [x] Display: MSM DRM + `panel-raydium-rm692h5` (DSC, 60 Hz), brightness, blank/unblank
-- [x] Display: 60, 90, 120 and 144 Hz modes (patches 0060-0066), picked in Settings → Display; the panel gets 144 frames per second (vkmark). The msm DSI host sized the DSC link of this 10 bpc command mode panel 30/24 too slow, which held every rate to ~60 frames per second (patch 0065). Browsers (Qt WebEngine) still animate at 60
-- [x] External display over USB-C (patches 0219-0221, 0226-0228): DisplayPort alternate mode with audio. A display plugged in while the panel is off comes up (the DP PHY is released when the DP controller suspends, and the display controller stays up while DP is), and a stopping command mode encoder releases its DSC
-- [x] GPU: Adreno 840, Mesa freedreno GLES 3.2 (kmscube) and Turnip Vulkan 1.4 (vkmark 31407), with CLX and limits enabled as upstream. GMU/SQE from linux-firmware in `tools/dl/linux-firmware`, firmware in the rootfs via `scripts/install-device-files.sh`
-- [x] Touchscreen: Synaptics S3910 (TouchComm v1) on SPI19, multitouch; driver = upstream v2 TCM I2C series + our SPI support
-- [x] Fan and liquid cooling pump (patches 0108-0109): the fan is a 25 kHz PWM fan on a PMH0101 LPG channel (output inverted at PMIC GPIO9, L8B supply, tachometer on GPIO211, 3 pulses per turn), driven by mainline `pwm-fan` (about 22,000 RPM at full speed). The micropump is an Awinic AWP1921 piezo driver on I2C5 (0x44); our `awp1921` driver follows the stock register sequence and has the stock off/low/mid/high levels. Both are cooling devices of the prime core and GPU thermal zones: fan levels 1-5 from 45 to 65 °C, pump low/mid/high from 50 to 60 °C, 4 °C hysteresis. Manual control: hwmon `pwm1` or `cooling_device*/cur_state`. The CPU clusters also throttle passively from 90 °C (patch 0225, from linux-perpetua)
-- [x] Shoulder triggers and RGB lights (patches 0231-0233): an Awinic AW96205 capacitive sensor under each trigger (i2c9 and i2c20), brought up with the vendor register file and reported as BTN_TL and BTN_TR; `nx809j-triggers` merges both into one gamepad ("RedMagic shoulder triggers") and a udev rule hides the raw devices from games. All nine RGB lights (patches 0231-0235) are LEDs of an Awinic AW22127 on i2c5, driven through the program in its flash: the logo and the "game mode" light (`rgb:logo`, `rgb:gamemode`), the trigger lights (`rgb:trigger-left`, `rgb:trigger-right`) and the fan's four zones (`rgb:fan-1` to `rgb:fan-4`). The program runs one effect task per group, so each light changes on its own, with breathing and blinking on the chip (pattern trigger). Phone Settings' Lights page sets them and Larks puts them back at login; a udev rule lets the desktop user write them. Neither driver writes the chips' flash
-- [x] Rear flash and game mode slider (patches 0236-0237): the PMH0101 flash's warm and cool LEDs (`yellow:flash-0`, `white:flash-1`) with the downstream limits. The slider is a switch in gpio-keys (SW_PEN_INSERTED, active low). `nx809j-slider`, a user service, does what Phone Settings' Slider page picks: the flashlight, the camera, or an app chosen from those installed, each opened or turned on when slid on and closed or turned off when slid back. The flashlight stays at about 120 mA per LED: at about 300 mA each the phone reset after some 10 s, not yet understood
-- [ ] Haptics (AW86320)
-- [x] Wi-Fi: Qualcomm "peach" (WCN7880, PCI 17cb:110e) on PCIe0 with ath12k (patches 0017-0021): window register 0x3278, aux_ucode + QDSS trace config download, cold boot calibration (8.3 s at boot), RF rail voltages from downstream, its own REO/TCL register offsets and 32-bit TLVs (QCC2072 HAL). Connects with WPA2 through NetworkManager; ~475 Mbit/s down / 280 Mbit/s up on a 5 GHz LAN. Firmware is not in linux-firmware: `scripts/install-wifi-firmware.sh` copies the phone's own files (dumped from Android's /vendor/firmware_mnt/image/peach) into ath12k/PEACH/hw2.0
-- [x] Bluetooth: the Brahma half of the combo (product 0x21) on UART18, as a WCN7860 (patches 0022-0026, from the OnePlus 15 / Pad 4 work, see Credits): the controller needs a PERI baud rate command before the speed change, then takes the ELF rampatch qca/brhbtfw20.mbn and qca/brhbtnv20.bin. Its public address comes from persist (`nx809j-bt-addr.service`, read only). Scans and is the default controller in bluetoothctl. Earbuds play music over A2DP (AAC) with `BT_RFCOMM` and `INPUT_UINPUT`; the device files keep them in music mode and keep their output awake for 2 minutes of silence
-- [x] Speakers (patches 0067-0073): two Awinic AW88461 amplifiers on i2c_hub_3, fed from primary MI2S data line SD1 (SD0 carries their feedback), stock tuning from `aw882xx_acf.bin`. Sound card "Nubia-NX809J", our topology, and a UCM profile in the device package, so PipeWire and Plasma show a speaker output with working volume. 32-bit streams play silence on the speakers, so their stream is 16-bit
-- [x] Microphone (patches 0074-0088): the WCD9395 codec on SoundWire (RX swr1, TX swr2, as on the MTP), bottom mic = analog AMIC4, a "Mic" input in the UCM profile. The other analog inputs: AMIC3 (back or side) and AMIC5 (weak) pick up sound, AMIC1 does not
-- [x] Headphones (patches 0089-0102): the WCD9395 headphone amplifier in HPH PCM (HiFi) mode, as stock, over SoundWire port 9 (HPH PCM patches from the KONKR Pocket FIT / SM8750 work, see Credits). It needed the SoundWire stream synchronization point period programmed (patch 0094) and a 24-bit RX codec DMA (patch 0095; 16-bit delivers nothing). The headphone stream is 32-bit, so software volume keeps the low bits: with 16-bit, low volume crackled. A class-H fix (patch 0102) removed background static. Plugging and unplugging switches between the Headphones and Speaker outputs on its own. PipeWire picks the 32-bit format on its own
-- [x] USB audio: a game controller's headphone port works (snd-usb-audio)
-- [x] Headset mic (patches 0103-0107): the 3.5 mm jack's mic and ground run through the WCD9395 USB-SS switch (i2c3, 0x0e), as on stock; without it the ground floats and headsets screech. The switch driver gets a headset jack mode (USB passes through, jack switches on, ground/mic swapped for OMTP/CTIA headsets), with the register sequence of the downstream driver, and MBHC picks the wiring before reporting. The headset limit had to be scaled for the 2.7 V mic bias (2.55 V; a headset mic sits near 2.1 V). Plugging a headset switches the output to Headphones and the input to "Headset microphone" (AMIC2); the UCM splits the stereo capture PCM by channel (bottom mic 0, headset mic 1), since PipeWire keeps devices on one PCM in separate profiles. Also fixes a mainline register address (MG2_MISC, patch 0103)
-- [x] Earpiece in calls: one AW88461 on the stock Receiver profile
-- [ ] Audio: headset buttons untested
-- [x] Modem and mobile data (patches 0110-0121): the modem boots from the phone's own firmware (Kaanapali modem patches by Victor Fuentes and two QRTR fixes from the iceland queue, see Credits), registers on LTE and 5G NR, and ModemManager brings up mobile data through IPA v5.5. IPA needed the Kaanapali settings of the downstream driver: its own endpoint numbers, SRAM layout, DDR write limit and SMEM size, three extra TLVs in the modem init request, and a marker in the microcontroller descriptor RAM (without it, starting the microcontroller froze the whole SoC). Its DMA is held to IOVAs 0x20000000-0x3fffffff as on stock (above that, UFS stalled under load) and its interrupt is level triggered (edge lost downlink wakeups). The modem's file system is served by rmtfs from **copies** of modemst1/modemst2/fsc/fsg in `/var/lib/rmtfs`, so Linux never writes Android's partitions; `rmtfs -s` starts the modem at boot. Operator DNS servers (Orange ES) strip DNSSEC signatures, so systemd-resolved needs `DNSSEC=no`
-- [ ] Modem crash recovery: stopping the modem works, but starting it again freezes the SoC (the IPA microcontroller is still running from the first boot), so recovery is disabled by a udev rule and a crashed modem stays down until reboot
-- [x] Dual boot with Android: Android keeps `boot_a` and boots by default through the [Canoe](https://github.com/1vivy/gbl_root_canoe) boot manager in `efisp`; Linux starts from Canoe's menu or, without any menu, through its boot-once record (`nx809j-reboot-linux` on Linux; on Android a KernelSU module or **Linux** in the power menu, from [android-reboot-to-linux](https://github.com/Reixo0/android-reboot-to-linux)), via Mu-Silicium and systemd-boot. See [uefi/README.md](uefi/README.md#dual-boot-with-canoe). `reboot bootloader`/`recovery` from Linux reach the bootloader through the PMIC restart reason (patch 0122)
-- [x] Voice calls with speech both ways: dmail, callaudio, Fluence served to the ADSP's audio PD (`device/README.md`, Voice call profile), speakers only
-- [ ] SMS sending, GPS
-- [ ] Cameras
-- [ ] Fingerprint: the Goodix ultrasonic sensor powers up, resets and raises interrupts through `/dev/goodix_fp` (patches 0229-0230, from linux-perpetua), but enrolment needs the KeyMint trusted app set up for the boot, which only Android's bootloader does; booting through Mu-Silicium skips it
-
 ## Credits
 
 - Doctor Logix's [linux-perpetua](https://github.com/denialwm/linux-perpetua)
@@ -224,6 +277,15 @@ adb shell su -c 'cat /sys/fs/pstore/*'
   Fuentes, and QRTR fixes by mzak and Joonhoe Kim, from the same queue. The
   Kaanapali IPA settings (patches 0114-0121) follow Qualcomm's downstream
   dataipa driver (tag LA.VENDOR.16.2.6.r1-10900-kaanapali.0 on CodeLinaro).
+- Boot takeover, PCIe in suspend and fixes (patches 0242-0243, 0253-0259,
+  0282-0286): Doctor Logix, from
+  [linux-perpetua](https://github.com/denialwm/linux-perpetua).
+- Video decoding (patches 0261-0295): the Kaanapali iris support by Vikash
+  Garodia, fixes by Wangao Wang, Vishnu Reddy, Jorge Ramirez-Ortiz and
+  Venkata Siva Pavan Kumar Venkatapatigari (Qualcomm), Victor Fuentes,
+  mzak, Joonhoe Kim and Xilin Wu.
+- Sleep with Wi-Fi held (patches 0304-0305): the CESTA resource manager
+  driver by Maulik Shah (Qualcomm).
 
 ## License
 
