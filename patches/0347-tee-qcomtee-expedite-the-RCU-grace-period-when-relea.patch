@@ -1,0 +1,47 @@
+From 556e3ced8ce055a7ec519b1076a629aa5b68b3ba Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:21:35 +0100
+Subject: [PATCH] tee: qcomtee: expedite the RCU grace period when releasing
+ objects
+
+qcomtee_object_release() waits for an RCU grace period so that
+qcomtee_object_get(), which runs under the RCU read lock, never sees a
+freed object. Objects are released on the invoke path, often several
+times per call, and a normal grace period costs whole ticks: with HZ=250
+each wait took 4-20 ms, and every trusted-app command 12-36 ms instead
+of the 2-7 ms the same commands take on the stock kernel.
+
+synchronize_rcu_expedited() gives the same guarantee without waiting for
+ticks. A Goodix fingerprint match on the NX809J drops from about 220 ms
+to about 70 ms from touch to result.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/tee/qcomtee/core.c | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/tee/qcomtee/core.c b/drivers/tee/qcomtee/core.c
+index 60fe3b5776e3..d488b008313d 100644
+--- a/drivers/tee/qcomtee/core.c
++++ b/drivers/tee/qcomtee/core.c
+@@ -124,11 +124,13 @@ static void qcomtee_object_release(struct kref *refcount)
+ 	object = container_of(refcount, struct qcomtee_object, refcount);
+ 
+ 	/*
+-	 * qcomtee_object_get() is called in a RCU read lock. synchronize_rcu()
+-	 * to avoid releasing the object while it is being accessed in
+-	 * qcomtee_object_get().
++	 * qcomtee_object_get() is called in a RCU read lock. Wait for a grace
++	 * period to avoid releasing the object while it is being accessed in
++	 * qcomtee_object_get(). Objects are released on the invoke path, often
++	 * several times per call: a normal grace period costs whole ticks
++	 * (4-20 ms each at HZ=250), so expedite it.
+ 	 */
+-	synchronize_rcu();
++	synchronize_rcu_expedited();
+ 
+ 	switch (typeof_qcomtee_object(object)) {
+ 	case QCOMTEE_OBJECT_TYPE_TEE:
+-- 
+2.56.1
+
