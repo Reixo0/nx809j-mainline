@@ -1,0 +1,15 @@
+[Unit]
+Description=Import this phone's firmware from its own partitions (first boot)
+# Only on a phone whose Linux has no firmware yet: a Linux-only install,
+# where no Android is left to run firmware/nx809j-firmware.sh. Reboots once
+# when done. Reads persist before anything else mounts it.
+ConditionPathExists=!/usr/lib/firmware/qcom/kaanapali/nubia/nx809j/SOURCE
+After=local-fs.target
+Before=nx809j-secure-storage.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nx809j-firmware-import
+
+[Install]
+WantedBy=multi-user.target

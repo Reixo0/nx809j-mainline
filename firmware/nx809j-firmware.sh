@@ -100,6 +100,8 @@ cp "$src/soccp.mbn" "$src/soccp_dtb.mbn" "$STAGE/$DEV/"
 # GPU zap shader (signed for this phone). The GPU microcode itself comes from
 # linux-firmware: the phone's GMU doesn't answer mainline's bandwidth votes.
 cp "$FW_VENDOR/gen80200_zap.mbn" "$STAGE/$DEV/"
+# Video codec (iris), signed for this phone
+cp "$FW_VENDOR/vpu40_2v.mbn" "$STAGE/$DEV/"
 # Speaker amplifiers' tuning
 cp "$FW_VENDOR/aw882xx_acf.bin" "$STAGE/$DEV/aw88461_acf.bin"
 # Shoulder triggers' register files
@@ -143,11 +145,12 @@ else
 fi
 
 # Where these came from, for when Android is updated
+# (FW_ORIGIN, VENDOR_FINGERPRINT and BASEBAND for a run outside Android)
 {
-  echo "Copied from Android by nx809j-firmware.sh on $(date -u '+%Y-%m-%d %H:%M UTC')"
+  echo "Copied ${FW_ORIGIN:-from Android} by nx809j-firmware.sh on $(date -u '+%Y-%m-%d %H:%M UTC')"
   # The vendor build, not the system one: custom ROMs may spoof the latter
-  echo "vendor: $(getprop ro.vendor.build.fingerprint 2>/dev/null || echo unknown)"
-  echo "modem: $(getprop gsm.version.baseband 2>/dev/null || echo unknown)"
+  echo "vendor: ${VENDOR_FINGERPRINT:-$(getprop ro.vendor.build.fingerprint 2>/dev/null || echo unknown)}"
+  echo "modem: ${BASEBAND:-$(getprop gsm.version.baseband 2>/dev/null || echo unknown)}"
 } > "$STAGE/$DEV/SOURCE"
 chmod -R u=rwX,go=rX "$WORK/stage"
 echo "  $(find "$STAGE" -type f | wc -l | tr -d ' ') files, $(du -sk "$STAGE" | cut -f1) KiB"

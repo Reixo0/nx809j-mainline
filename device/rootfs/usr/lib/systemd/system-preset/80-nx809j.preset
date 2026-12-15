@@ -13,3 +13,4 @@ enable nx809j-sleep.service
 enable nx809j-larksdroid-uplink.service
 enable nx809j-gamepad.service
 enable nx809j-bugreport.service
+enable nx809j-firmware-import.service

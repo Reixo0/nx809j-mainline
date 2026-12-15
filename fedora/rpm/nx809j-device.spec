@@ -20,6 +20,8 @@ Requires:       linux-nx809j qcom-firmware qrtr rmtfs tqftpserv qbootctl
 Requires:       NetworkManager NetworkManager-wifi e2fsprogs bluez alsa-ucm
 Requires:       python3 python3-evdev python3-xlib geoclue2 libgpiod-utils
 Requires:       iio-sensor-proxy zram-generator pipewire-utils
+# The first-boot firmware import on a Linux-only phone (lpdump, dmsetup)
+Requires:       android-tools device-mapper
 Requires(posttrans): systemd
 
 %description

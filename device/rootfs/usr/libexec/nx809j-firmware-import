@@ -1,0 +1,87 @@
+#!/bin/bash
+# First boot of a Linux-only NX809J: copies the firmware Linux needs from the
+# phone's own partitions (modem, bluetooth, dsp, soccp, persist and vendor
+# inside super), all read-only, with the same collector Android's
+# nx809j-firmware.sh uses. Then reboots once so the drivers find it.
+# nx809j-firmware-import.service runs it only while the firmware is missing.
+# A voice call profile at /var/lib/nx809j-firmware/voice.bin is installed too.
+#   nx809j-firmware-import [TARGET]   TARGET (a directory or FILE.tar) for a
+#   test: the firmware goes there instead, and nothing is rebooted.
+set -euo pipefail
+PATH=/usr/bin:/usr/sbin
+
+target=${1:-/}
+SOURCE_FILE=/usr/lib/firmware/qcom/kaanapali/nubia/nx809j/SOURCE
+if [[ $target == / && -e $SOURCE_FILE ]]; then
+  echo "firmware already present"; exit 0
+fi
+
+work=$(mktemp -d /run/nx809j-firmware.XXXXXX)
+loops=() mounts=() maps=()
+cleanup() {
+  local i
+  for ((i = ${#mounts[@]} - 1; i >= 0; i--)); do umount "${mounts[i]}" || true; done
+  for i in "${loops[@]}"; do losetup -d "$i" || true; done
+  for i in "${maps[@]}"; do dmsetup remove "$i" || true; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# The slot Android last booted from; its partitions hold the firmware
+slot=$(qbootctl -a 2>/dev/null | sed -n 's/^Active slot: //p')
+[[ $slot == _a || $slot == _b ]] || slot=_a
+echo "reading slot $slot"
+
+part() { # PARTNAME -> /dev/...
+  local f
+  f=$(grep -lx "PARTNAME=$1" /sys/class/block/*/uevent | head -n 1)
+  [[ -n $f ]] || { echo "no $1 partition" >&2; return 1; }
+  echo "/dev/$(sed -n 's/^DEVNAME=//p' "$f")"
+}
+
+# Mounts block device $1 read-only at $work/$2 through a read-only loop
+# device, so nothing can be written to the phone's partitions
+mount_ro() {
+  local loop dir=$work/$2 opts=ro
+  loop=$(losetup -r -f --show "$1"); loops+=("$loop")
+  case $(blkid -o value -s TYPE "$loop") in
+  ext4) opts=ro,noload ;;
+  # Android shows 8.3 names in lower case (modem_pr/.../eu/...), and the
+  # modem asks for them that way
+  vfat) opts=ro,shortname=lower ;;
+  esac
+  mkdir -p "$dir"; mount -o "$opts" "$loop" "$dir"; mounts+=("$dir")
+}
+
+mount_ro "$(part modem$slot)" modem
+mount_ro "$(part bluetooth$slot)" bluetooth
+mount_ro "$(part dsp$slot)" dsp
+mount_ro "$(part soccp$slot)" soccp
+mount_ro "$(part persist)" persist
+
+# vendor lives in super: map its extents, read-only, with device-mapper
+super=$(part super)
+meta=0; [[ $slot == _b ]] && meta=1
+# lpdump layout lines look like "super: 1300480 .. 3810936: vendor_a (2510456 sectors)"
+table=$(lpdump --slot=$meta "$super" | sed -n "s/^super: \([0-9]*\) \.\. \([0-9]*\): vendor$slot (.*/\1 \2/p" |
+  { pos=0; while read -r a b; do echo "$pos $((b - a)) linear $super $a"; pos=$((pos + b - a)); done; })
+[[ -n $table ]] || { echo "vendor$slot not found in super" >&2; exit 1; }
+dmsetup create --readonly nx809j-fw-vendor <<<"$table"; maps+=(nx809j-fw-vendor)
+mount_ro /dev/mapper/nx809j-fw-vendor vendor
+V=$work/vendor
+
+voice=/var/lib/nx809j-firmware/voice.bin
+FW_ORIGIN="from the phone's partitions (slot $slot)" \
+VENDOR_FINGERPRINT=$(sed -n 's/^ro.vendor.build.fingerprint=//p' "$V/build.prop") \
+BASEBAND=unknown \
+FW_IMAGE=$work/modem/image FW_BT=$work/bluetooth/image FW_VENDOR=$V/firmware \
+SOCCP=$work/soccp/image VENDOR_ETC=$V/etc FW_DSP=$work/dsp/adsp \
+SENSOR_REGISTRY=$work/persist/sensors/registry/registry \
+VOICE_PROFILE=$voice TMPDIR=$work \
+  sh "${COLLECT:-/usr/libexec/nx809j-firmware-collect}" "$target"
+
+cleanup; trap - EXIT
+[[ $target == / ]] || exit 0
+[[ -e $SOURCE_FILE ]] || { echo "collecting failed" >&2; exit 1; }
+echo "firmware imported; restarting so the drivers load it"
+systemctl --no-block reboot

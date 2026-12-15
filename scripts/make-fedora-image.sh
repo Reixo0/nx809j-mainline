@@ -19,6 +19,9 @@
 #   COPR_OWNER owner of the nx809j COPR project the image's dnf uses
 #   USERNAME, PASSWORD   the phone's user (default alarm / 147147)
 #   FIRMWARE   the phone's own firmware, see above
+#   SINGLE_BOOT=1  for a Linux-only phone (Mu in boot_a, no Android, no
+#              Canoe): plain reboots, no "Restart > Android", and the firmware
+#              imported from the phone's partitions at first boot
 set -euo pipefail
 OUT=$(realpath "${1:-.}")
 # Where the image's dnf finds our packages: the COPR project
@@ -133,6 +136,20 @@ systemctl enable ${SERVICES[*]}
 systemctl disable sshd.service dnf-makecache.timer
 EOF
 umount "$M/proc" "$M/dev"
+
+if [[ ${SINGLE_BOOT:-0} == 1 ]]; then
+  # nx809j-canoe-once and other dual-boot parts look for this
+  mkdir -p "$M/etc/nx809j"
+  echo "Linux-only: no Android, no Canoe; Mu-Silicium boots from boot_a" > "$M/etc/nx809j/single-boot"
+  # Restart is a plain one: there is no other system to restart into
+  cat > "$M/etc/larks/restart-targets.json" <<'EOF'
+{
+  "targets": [
+    { "label": "System", "icon": "restart" }
+  ]
+}
+EOF
+fi
 # The ESP is a loop device here, not a partition: relax bootctl's check
 SYSTEMD_RELAX_ESP_CHECKS=1 bootctl install --root="$M" --esp-path=/boot --no-variables >/dev/null
 

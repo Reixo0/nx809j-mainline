@@ -37,6 +37,7 @@ What it copies (`qcom/kaanapali/nubia/nx809j/` unless noted):
 | `soccp` partition, `image/soccp*.mbn` | `soccp.mbn`, `soccp_dtb.mbn` |
 | `/vendor/firmware_mnt/image/{modemr.jsn,modem_pr,modem_oem}` | the same names, served to the modem by tqftpserv |
 | `/vendor/firmware/gen80200_zap.mbn` | `gen80200_zap.mbn` |
+| `/vendor/firmware/vpu40_2v.mbn` | `vpu40_2v.mbn`, the video codec |
 | `/vendor/firmware/aw882xx_acf.bin` | `aw88461_acf.bin` |
 | `/vendor/firmware_mnt/image/peach/*` | `ath12k/PEACH/hw2.0/{amss,m3,aux_ucode,board,regdb}.bin`, `qdss_trace_config.cfg` |
 | `/vendor/bt_firmware/image/brhbt{fw20.mbn,nv20.*}` | `qca/` |

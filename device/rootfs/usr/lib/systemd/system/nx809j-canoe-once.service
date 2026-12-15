@@ -4,6 +4,8 @@ Description=Come back to Linux through Canoe's linux-abl entry after this reboot
 # boot-once record in misc while the journal still runs; power off doesn't.
 DefaultDependencies=no
 Before=systemd-reboot.service
+# A Linux-only phone has no Canoe: its reboots are plain
+ConditionPathExists=!/etc/nx809j/single-boot
 
 [Service]
 Type=oneshot

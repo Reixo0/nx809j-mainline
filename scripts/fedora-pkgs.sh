@@ -51,10 +51,12 @@ setspec linux-nx809j "${rel%%-*}.${base//-/}.r$n.g$h" "$rel"
 "$ROOT/scripts/build-topology.sh" >/dev/null
 st=$ROOT/out/fedora/device; rm -rf "$st"; mkdir -p "$st"
 cp -a "$ROOT/device/rootfs/usr" "$ROOT/device/rootfs/etc" "$st/"
+# The firmware collector, for nx809j-firmware-import on a Linux-only phone
+install -Dm755 "$ROOT/firmware/nx809j-firmware.sh" "$st/usr/libexec/nx809j-firmware-collect"
 install -Dm644 "$ROOT/out/audio/qcom/kaanapali/Nubia-NX809J-tplg.bin" \
   "$st/usr/lib/firmware/qcom/kaanapali/Nubia-NX809J-tplg.bin"
 pack "$st" device-files.tar.gz
-setspec nx809j-device "$(git -C "$ROOT" log -1 --format=%cd --date=format:%Y%m%d.%H%M -- device audio)"
+setspec nx809j-device "$(git -C "$ROOT" log -1 --format=%cd --date=format:%Y%m%d.%H%M -- device audio firmware)"
 
 # Larks, LarksPhone's services and the apps. Version: the number of commits
 # and the commit of each one's source
