@@ -1,4 +1,4 @@
-// Denial's power menu restarts into Linux or Android by starting these units:
+// Larks's power menu restarts into Linux or Android by starting these units:
 // for the phone's owner, at the phone, as logind lets them reboot.
 polkit.addRule(function (action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" &&

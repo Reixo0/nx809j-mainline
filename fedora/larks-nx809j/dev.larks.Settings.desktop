@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Name[it]=Impostazioni
+Comment=Configure the Larks desktop
+Comment[it]=Configura il desktop Larks
+Exec=/usr/bin/larks-settings
+TryExec=/usr/bin/larks-settings
+Icon=preferences-system
+Terminal=false
+# Dropped from the launcher (owner, 2026-11-29): Phone Settings replaces it;
+# desktop mode still opens it from its own menu.
+NoDisplay=true
+Categories=Settings;
+StartupWMClass=dev.larks.Settings

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """NX809J controller emulator & per-controller button remapper daemon.
 
-Reads ~/.config/denial/gaming.json (auto-reloaded on change) and manages:
+Reads ~/.config/larks/gaming.json (auto-reloaded on change) and manages:
   1. Virtual DualSense (/dev/uhid, USB 054c:0ce6) for controllers marked
      emulate=true when controller.enabled=true:
      - Grabs the physical controller's evdev nodes and hides its hidraw node
@@ -252,12 +252,12 @@ def find_config_path() -> Path:
     if env_cfg:
         return Path(env_cfg)
     for candidate in (
-        Path("/home/alarm/.config/denial/gaming.json"),
-        Path.home() / ".config/denial/gaming.json",
+        Path("/home/alarm/.config/larks/gaming.json"),
+        Path.home() / ".config/larks/gaming.json",
     ):
         if candidate.parent.exists():
             return candidate
-    return Path("/home/alarm/.config/denial/gaming.json")
+    return Path("/home/alarm/.config/larks/gaming.json")
 
 
 # ---------------------------------------------------------------------------

@@ -1,29 +1,32 @@
-# Phonewave's device services the NX809J uses: hapticd (vibration), steinerd
+# LarksPhone's device services the NX809J uses: hapticd (vibration), steinerd
 # (sensors), braun (cameras), dmail (modem) and callaudio (call audio),
-# cross-built by scripts/build-denial.sh from
-# https://github.com/denialwm/phonewave and packed into phonewave.tar.gz by
+# cross-built by scripts/build-larks.sh from
+# https://github.com/Reixo0/larks-phone and packed into larks-phone.tar.gz by
 # scripts/fedora-pkgs.sh, which also sets Version. Its fingerprint stack is left out: that writes
 # to persist and RPMB.
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 %global _build_id_links none
 
-Name:           phonewave-nx809j
+Name:           larks-phone-nx809j
 Version:        0
 Release:        1%{?dist}
 Summary:        Vibration, sensor, camera, modem and call audio services for the NX809J
 License:        MIT
-URL:            https://github.com/denialwm/phonewave
+URL:            https://github.com/Reixo0/larks-phone
 ExclusiveArch:  aarch64
 AutoReqProv:    no
-Source0:        phonewave.tar.gz
+Source0:        larks-phone.tar.gz
 Source1:        nx809j-sensors-hexagonrpcd.service
+# Larks was called Denial until 2026-12-14: replace the old package on upgrade.
+Obsoletes:      phonewave-nx809j
+Provides:       phonewave-nx809j = %{version}-%{release}
 Requires:       hexagonrpc alsa-lib alsa-utils alsa-ucm-utils pipewire-libs
 Requires:       pulseaudio-utils dbus
 Requires(post): systemd
 
 %description
-Phonewave's vibration, sensor, camera, modem and call audio services, built
+LarksPhone's vibration, sensor, camera, modem and call audio services, built
 for the Nubia RedMagic 11 Pro.
 
 %prep

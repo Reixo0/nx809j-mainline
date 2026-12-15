@@ -1,7 +1,7 @@
 -- Privacy switches for the microphone and the camera.
 --
 -- The "privacy" metadata object holds them (subject 0), set by nx809j-privacy
--- from ~/.config/denial/privacy.json:
+-- from ~/.config/larks/privacy.json:
 --   microphone, camera            "on" or "off", for every app
 --   microphone.app.<binary>       "off" turns it off for that app only
 --   camera.app.<binary>           (the same for the camera)

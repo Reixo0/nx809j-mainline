@@ -17,10 +17,10 @@ lsof rsync jq git htop fastfetch wget unzip erofs-utils squashfs-tools xdg-user-
 # Building qbootctl, tqftpserv, hexagonrpc (fedora/build-qcom-tools.sh)
 gcc meson ninja-build pkgconf-pkg-config qrtr-devel libzstd-devel xz-devel
 # Missing pieces the container base lacks: pam_systemd (without it logind
-# registers no session and Denial cannot open the display), alsaucm
+# registers no session and Larks cannot open the display), alsaucm
 # (callaudio waits on the Voice Call verb), pactl
 systemd-pam alsa-ucm-utils pulseaudio-utils pipewire-utils  # pw-play: the ringtone
-# Denial's runtime (what fedora/rpm/denial-nx809j.spec requires); it uses logind as
+# Larks's runtime (what fedora/rpm/larks-nx809j.spec requires); it uses logind as
 # the seat backend, so no seatd
 libinput libseat wayland-utils xorg-x11-server-Xwayland polkit libdrm libxkbcommon
 xkeyboard-config gtk3 zenity rtkit ddcutil xdg-desktop-portal xdg-desktop-portal-gtk
@@ -29,5 +29,5 @@ google-noto-sans-cjk-fonts dejavu-sans-fonts liberation-fonts sound-theme-freede
 alsa-lib pipewire-libs
 # The user's apps (mission-center is not in Fedora: Flathub)
 firefox kitty foot konsole dolphin wqy-zenhei-fonts make  # make: fedora/install-mobile-config-firefox.sh
-# Droidloom's runtime
+# LarksDroid's runtime
 nftables iptables-nft android-tools vulkan-loader

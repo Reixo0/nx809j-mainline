@@ -10,7 +10,7 @@
 # skipped, downloads are kept in ~/.cache/nx809j-steam. It prints what it will download
 # and asks first; --dry-run stops after that list. It deletes nothing it didn't create.
 #
-# How games run: no gamescope. Steam is an ordinary Xwayland window in the Denial
+# How games run: no gamescope. Steam is an ordinary Xwayland window in the Larks
 # shell and every game gets its own window. Steam's home menu in a game is the classic
 # overlay Steam injects into each game (gameoverlayrenderer + its Vulkan layer): Guide
 # on a controller, or Shift+Tab. Don't start Steam with -steamos3 or -gamepadui inside

@@ -4,8 +4,8 @@
 #
 #   linux-nx809j    <- out/kernel, out/modules (scripts/build.sh)
 #   nx809j-device   <- device/rootfs + our audio topology
-#   denial-nx809j, phonewave-nx809j, denial-apps-nx809j
-#                   <- SYSROOT=<Fedora sysroot> STAGE=$STAGE scripts/build-denial.sh
+#   larks-nx809j, larks-phone-nx809j, larks-apps-nx809j
+#                   <- SYSROOT=<Fedora sysroot> STAGE=$STAGE scripts/build-larks.sh
 #   qbootctl, tqftpserv, hexagonrpc, mobile-config-firefox, iris-vaapi
 #                   <- built from source by fedora/build-rpms.sh
 #
@@ -18,8 +18,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 K=$ROOT/out/kernel
 F=$ROOT/fedora
 T=$ROOT/out/fedora/rpmbuild
-DENIAL_BUILD=$(realpath "${DENIAL_BUILD:-$HOME/denial-build}")
-STAGE=$(realpath -m "${STAGE:-$DENIAL_BUILD/stage-fedora}")
+LARKS_BUILD=$(realpath "${LARKS_BUILD:-$HOME/larks-build}")
+STAGE=$(realpath -m "${STAGE:-$LARKS_BUILD/stage-fedora}")
 rm -rf "$T"
 mkdir -p "$T/SPECS" "$T/SOURCES"
 cp "$ROOT"/fedora/rpm/*.spec "$T/SPECS/"
@@ -56,21 +56,21 @@ install -Dm644 "$ROOT/out/audio/qcom/kaanapali/Nubia-NX809J-tplg.bin" \
 pack "$st" device-files.tar.gz
 setspec nx809j-device "$(git -C "$ROOT" log -1 --format=%cd --date=format:%Y%m%d.%H%M -- device audio)"
 
-# Denial, Phonewave's services and the apps. Version: the number of commits
+# Larks, LarksPhone's services and the apps. Version: the number of commits
 # and the commit of each one's source
 gitver() { echo "r$(git -C "$1" rev-list --count HEAD).g$(git -C "$1" rev-parse --short=9 HEAD)"; }
-if [[ -d $STAGE/denial ]]; then
-  pack "$STAGE/denial" denial.tar.gz
-  cp "$F"/denial-nx809j/{nx809j-denial.service,nx809j-denial.tmpfiles,outputs.conf,denial-session.target,dev.denial.Settings.desktop} "$T/SOURCES/"
-  setspec denial-nx809j "$(gitver "$DENIAL_BUILD/denial")"
-  pack "$STAGE/phonewave" phonewave.tar.gz
-  cp "$F/phonewave-nx809j/nx809j-sensors-hexagonrpcd.service" "$T/SOURCES/"
-  setspec phonewave-nx809j "$(gitver "$DENIAL_BUILD/phonewave")"
+if [[ -d $STAGE/larks ]]; then
+  pack "$STAGE/larks" larks.tar.gz
+  cp "$F"/larks-nx809j/{nx809j-larks.service,nx809j-larks.tmpfiles,outputs.conf,larks-session.target,dev.larks.Settings.desktop} "$T/SOURCES/"
+  setspec larks-nx809j "$(gitver "$LARKS_BUILD/larks")"
+  pack "$STAGE/larks-phone" larks-phone.tar.gz
+  cp "$F/larks-phone-nx809j/nx809j-sensors-hexagonrpcd.service" "$T/SOURCES/"
+  setspec larks-phone-nx809j "$(gitver "$LARKS_BUILD/larks-phone")"
   pack "$STAGE/apps" apps.tar.gz
-  setspec denial-apps-nx809j "$(gitver "$DENIAL_BUILD/denial-apps")"
+  setspec larks-apps-nx809j "$(gitver "$LARKS_BUILD/larks-apps")"
 else
-  echo "no $STAGE: leaving out Denial (scripts/build-denial.sh)" >&2
-  rm "$T"/SPECS/{denial,phonewave,denial-apps}-nx809j.spec
+  echo "no $STAGE: leaving out Larks (scripts/build-larks.sh)" >&2
+  rm "$T"/SPECS/{larks,larks-phone,larks-apps}-nx809j.spec
 fi
 
 # Sources of the packages built from upstream

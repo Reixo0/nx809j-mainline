@@ -2,7 +2,7 @@
 # Build the Fedora release images for the NX809J on an aarch64 Fedora host
 # (the phone itself works), as root:
 #
-#   linux.img   root file system for the `linux` partition: Denial, its apps,
+#   linux.img   root file system for the `linux` partition: Larks, its apps,
 #               our RPMs (fedora/rpm); grows to the partition on first boot
 #   esp.img     the `esp` partition: systemd-boot, kernel and DTB, the
 #               dispatcher (EFI/BOOT/BOOTAA64.EFI) and Mu-Silicium (MU.fd)
@@ -40,13 +40,13 @@ PACKAGES=(fedora-release fedora-repos dnf5 rpm bash coreutils shadow-utils passw
   systemd systemd-udev systemd-pam systemd-resolved systemd-boot-unsigned
   NetworkManager NetworkManager-wifi wpa_supplicant openssh-server openssh-clients
   dosfstools e2fsprogs
-  # The phone, Denial, its services and apps
-  linux-nx809j nx809j-device denial-nx809j phonewave-nx809j denial-apps-nx809j
+  # The phone, Larks, its services and apps
+  linux-nx809j nx809j-device larks-nx809j larks-phone-nx809j larks-apps-nx809j
   xdg-user-dirs kitty firefox mobile-config-firefox iris-vaapi
   # Hardware
   mesa-dri-drivers mesa-vulkan-drivers pipewire pipewire-pulseaudio pipewire-alsa
   wireplumber alsa-utils bluez power-profiles-daemon upower)
-SERVICES=(NetworkManager bluetooth nx809j-denial power-profiles-daemon
+SERVICES=(NetworkManager bluetooth nx809j-larks power-profiles-daemon
   systemd-resolved systemd-timesyncd)
 
 [[ $(uname -m) == aarch64 && $(id -u) == 0 ]] || { echo "run as root on aarch64" >&2; exit 1; }
@@ -111,11 +111,11 @@ ln -sf ../run/systemd/resolve/stub-resolv.conf "$M/etc/resolv.conf"
 # The kernel has no SELinux
 [[ ! -e $M/etc/selinux/config ]] || sed -i 's/^SELINUX=.*/SELINUX=disabled/' "$M/etc/selinux/config"
 
-# The user, who Denial runs as; sudo for wheel; "Reboot to Linux" works
+# The user, who Larks runs as; sudo for wheel; "Reboot to Linux" works
 # without a password
-mkdir -p "$M/etc/sudoers.d" "$M/etc/systemd/system/nx809j-denial.service.d"
+mkdir -p "$M/etc/sudoers.d" "$M/etc/systemd/system/nx809j-larks.service.d"
 printf '[Service]\nUser=%s\nGroup=%s\n' "$USERNAME" "$USERNAME" \
-  > "$M/etc/systemd/system/nx809j-denial.service.d/10-user.conf"
+  > "$M/etc/systemd/system/nx809j-larks.service.d/10-user.conf"
 cat > "$M/etc/sudoers.d/10-nx809j" <<'EOF'
 %wheel ALL=(ALL:ALL) ALL
 %wheel ALL=(root) NOPASSWD: /usr/bin/nx809j-reboot-linux

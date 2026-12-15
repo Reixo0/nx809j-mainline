@@ -1,0 +1,91 @@
+#!/usr/bin/python3
+"""Carry a user's settings over from Denial to Larks, once.
+
+Larks was called Denial (and LarksDroid Droidloom, LarksPhone Phonewave)
+until 2026-12-14. Runs as the shell's user before the shell starts
+(nx809j-larks.service ExecStartPre): moves ~/.config/denial and its
+siblings to the new names and renames the old names inside the moved text
+files (settings keys like denialAction, app IDs like org.denialwm.Calls,
+Android app IDs like droidloom-<hash>.desktop), with the same mapping the
+source rename used (scripts/larks-rename.py). The old folders are left as
+links to the new ones. Larks and LarksDroid are deployed together, since
+the shell finds Android apps by LarksDroid's names.
+"""
+import os
+import re
+import shutil
+import sys
+
+WORDS = {
+    "denialwm": ("Larks", "larks", "LARKS"),
+    "droidloom": ("LarksDroid", "larksdroid", "LARKSDROID"),
+    "phonewave": ("LarksPhone", "larksphone", "LARKSPHONE"),
+    "denial": ("Larks", "larks", "LARKS"),
+}
+BRAND = re.compile(r"denialwm|droidloom|phonewave|denial", re.I)
+
+
+def word(m):
+    w = m.group(0)
+    camel, lower, upper = WORDS[w.lower()]
+    if w.isupper() and len(w) > 1:
+        return upper
+    return camel if w[0].isupper() else lower
+
+
+def rewrite(root):
+    for d, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            if os.path.islink(p) or os.path.getsize(p) > (4 << 20):
+                continue
+            try:
+                with open(p, "rb") as fh:
+                    data = fh.read()
+                if b"\0" in data[:8192]:
+                    continue
+                text = data.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            new = BRAND.sub(word, text)
+            if new != text:
+                tmp = p + ".larks-migrate"
+                with open(tmp, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(new)
+                shutil.copymode(p, tmp)
+                os.replace(tmp, p)
+    # Files and folders named after the old names (e.g. Android app IDs),
+    # deepest first so a folder moves after what is in it.
+    for d, dirs, files in os.walk(root, topdown=False):
+        for name in dirs + files:
+            if BRAND.search(name):
+                src, dst = os.path.join(d, name), os.path.join(d, BRAND.sub(word, name))
+                if not os.path.lexists(dst):
+                    os.rename(src, dst)
+
+
+def main():
+    home = os.path.expanduser("~")
+    marker = os.path.join(home, ".local/state/larks/.migrated-from-denial")
+    if os.path.exists(marker):
+        return
+    pairs = [("denial", "larks"), ("phonewave", "larksphone"), ("droidloom", "larksdroid")]
+    for base in (".config", ".local/share", ".local/state", ".cache"):
+        for old, new in pairs:
+            src = os.path.join(home, base, old)
+            dst = os.path.join(home, base, new)
+            if os.path.isdir(src) and not os.path.islink(src) and not os.path.exists(dst):
+                os.rename(src, dst)
+                os.symlink(new, src)
+                if base != ".cache":
+                    rewrite(dst)
+                print(f"nx809j-larks-migrate: ~/{base}/{old} -> ~/{base}/{new}", file=sys.stderr)
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    open(marker, "w").close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # never keep the shell from starting
+        print(f"nx809j-larks-migrate: {e}", file=sys.stderr)

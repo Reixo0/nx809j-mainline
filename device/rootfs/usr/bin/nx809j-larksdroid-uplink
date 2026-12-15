@@ -1,7 +1,7 @@
 #!/usr/bin/python3
-"""Give Droidloom's Android a network per radio, as on a phone.
+"""Give LarksDroid's Android a network per radio, as on a phone.
 
-Droidloom gives Android two links: dlh<uid> (eth0 in Android, typed Wi-Fi,
+LarksDroid gives Android two links: dlh<uid> (eth0 in Android, typed Wi-Fi,
 unmetered) and dlm<uid> (eth1, typed mobile data, metered). This steers each
 link's traffic out its own host uplink and plugs a link out while that uplink
 is gone. Android then switches networks the way it does on a phone: Wi-Fi
@@ -11,7 +11,7 @@ uplink changes (another Wi-Fi network, a new mobile data address), since
 every connection on it is dead then.
 
 The Wi-Fi link stands for any uplink that is not mobile data: Wi-Fi, or the
-USB network to a computer. Without a mobile data link (an older Droidloom),
+USB network to a computer. Without a mobile data link (an older LarksDroid),
 the one link follows the host's default route, whatever it is.
 
 nx809j-sleep plugs the links out for some sleeps and back in after: while
@@ -37,7 +37,7 @@ import sys
 import threading
 import time
 
-STATE_DIR = "/run/nx809j-droidloom-links"
+STATE_DIR = "/run/nx809j-larksdroid-links"
 HOLD = os.path.join(STATE_DIR, "held")
 LOCK = os.path.join(STATE_DIR, ".lock")
 # Routing table and rule priority per role. Priorities sit below
@@ -173,7 +173,7 @@ def ifindex(link):
 
 def state(link):
     """The uplink the link was last plugged into ("" for none), or None for
-    a link not seen before: a restarted Droidloom makes new ones."""
+    a link not seen before: a restarted LarksDroid makes new ones."""
     try:
         with open(os.path.join(STATE_DIR, link)) as f:
             index, _, identity = f.read().partition("|")
@@ -201,7 +201,7 @@ def vpn_rules():
 
 def recheck(link):
     """Ask Android behind this link to check its networks again. Runs as the
-    Droidloom user, through its adb, in the background: a stuck adb never
+    LarksDroid user, through its adb, in the background: a stuck adb never
     holds up routing."""
     uid = re.sub(r"^dl[hm]", "", link)
     host = address(link)

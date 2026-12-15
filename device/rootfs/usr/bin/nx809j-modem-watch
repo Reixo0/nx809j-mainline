@@ -9,7 +9,7 @@ for r in /sys/class/remoteproc/remoteproc*; do
 done
 [ -n "${rp:-}" ] || { echo "no modem remoteproc" >&2; exit 0; }
 
-# Remembered in the runtime dir, so a session restart (Denial) does not
+# Remembered in the runtime dir, so a session restart (Larks) does not
 # repeat it; the runtime dir is gone after a reboot.
 told=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/nx809j-modem-crash-notified
 while :; do
@@ -17,7 +17,7 @@ while :; do
 	if [ "$state" = crashed ]; then
 		if [ ! -e "$told" ]; then
 			notify-send -u critical -a Phone -i dialog-warning \
-				-h string:desktop-entry:org.denialwm.Calls \
+				-h string:desktop-entry:org.larks.Calls \
 				"Modem crashed" \
 				"Calls, SMS and mobile data are off until you restart the phone." &&
 				: >"$told"

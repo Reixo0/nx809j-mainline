@@ -2,15 +2,15 @@
 """Do what Phone Settings says when the game mode slider moves.
 
 The slider is a switch in gpio-keys (SW_PEN_INSERTED, on while slid on).
-~/.config/denial/slider.json picks what it does, read at every move:
+~/.config/larks/slider.json picks what it does, read at every move:
 
   {"action": "flashlight" | "camera" | "app" | "none", "app": "<desktop id>",
    "strength": 0.05-1}
 
 Slid on turns the flashlight on or opens the app; slid off turns it off or
-closes it. Native apps open from their desktop entry's Exec on Denial's
+closes it. Native apps open from their desktop entry's Exec on Larks's
 Wayland socket and close by stopping their processes; Android apps close
-through Droidloom.
+through LarksDroid.
 """
 import json
 import os
@@ -25,19 +25,19 @@ from pathlib import Path
 import evdev
 from evdev import ecodes as e
 
-CAMERA = "org.denialwm.Camera.desktop"
+CAMERA = "org.larks.Camera.desktop"
 LEDS = Path("/sys/class/leds")
 # The torch level at full strength, of each flash LED's 255: about 300 mA of
 # the 500 mA it may take, the most tried so far. Phone Settings maps strength
 # the same way; 0.4 (level 60) unless set.
 TORCH_MAX = 150
-DROIDLOOM = "/run/droidloom/control.sock"
+LARKSDROID = "/run/larksdroid/control.sock"
 
 
 def config():
     base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     try:
-        return json.loads((base / "denial" / "slider.json").read_text())
+        return json.loads((base / "larks" / "slider.json").read_text())
     except (OSError, ValueError):
         return {"action": "flashlight"}
 
@@ -84,8 +84,8 @@ def command(entry):
 
 
 def android_package(words):
-    """The package a droidloomctl launch opens, if it is one."""
-    if words and os.path.basename(words[0]) == "droidloomctl" and "launch" in words:
+    """The package a larksdroidctl launch opens, if it is one."""
+    if words and os.path.basename(words[0]) == "larksdroidctl" and "launch" in words:
         rest = words[words.index("launch") + 1:]
         return rest[0] if rest else None
     return None
@@ -131,7 +131,7 @@ def close_app(app_id):
         try:
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(10)
-                sock.connect(DROIDLOOM)
+                sock.connect(LARKSDROID)
                 sock.sendall(json.dumps(request).encode())
                 sock.shutdown(socket.SHUT_WR)
                 sock.recv(65536)

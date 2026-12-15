@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Add, list, or remove Droidloom Android apps and Linux apps in Steam shortcuts.vdf.
+"""Add, list, or remove LarksDroid Android apps and Linux apps in Steam shortcuts.vdf.
 
 Examples:
   nx809j-steam-sync --list-android
@@ -127,7 +127,7 @@ def android_pkg_from_entry(entry: dict) -> str | None:
         words = shlex.split(entry.get("Exec", ""))
     except ValueError:
         return None
-    if words and os.path.basename(words[0]) == "droidloomctl" and "launch" in words:
+    if words and os.path.basename(words[0]) == "larksdroidctl" and "launch" in words:
         idx = words.index("launch") + 1
         if idx < len(words):
             return words[idx]
@@ -223,9 +223,9 @@ def upsert_shortcut(paths: list[Path], sc: dict) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Sync Droidloom Android & Linux apps to Steam")
+    ap = argparse.ArgumentParser(description="Sync LarksDroid Android & Linux apps to Steam")
     ap.add_argument("--steam-uid", help="Steam userdata numeric ID (default: all logged-in users)")
-    ap.add_argument("--list-android", action="store_true", help="List installed Droidloom Android apps")
+    ap.add_argument("--list-android", action="store_true", help="List installed LarksDroid Android apps")
     ap.add_argument("--list-shortcuts", action="store_true", help="List current Steam non-Steam shortcuts")
     ap.add_argument("--add-android", metavar="PACKAGE", help="Add an Android app by package name")
     ap.add_argument("--add-desktop", metavar="DESKTOP_ID", help="Add a Linux app by .desktop ID")

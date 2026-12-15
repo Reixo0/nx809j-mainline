@@ -10,6 +10,6 @@ enable systemd-pstore.service
 enable nx809j-gnss.service
 enable nx809j-privacy-system.service
 enable nx809j-sleep.service
-enable nx809j-droidloom-uplink.service
+enable nx809j-larksdroid-uplink.service
 enable nx809j-gamepad.service
 enable nx809j-bugreport.service

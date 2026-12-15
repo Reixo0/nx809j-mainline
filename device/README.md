@@ -25,11 +25,11 @@ local changes.
 | `nx809j-keep-pstore` + `systemd-pstore.service.d/nx809j.conf` | systemd-pstore moves the previous boot's ramoops log to `/var/lib/systemd/pstore` under the same name each boot; this keeps a copy per boot in `saved/<time>-<boot id>/` (the crashed boot is the one before), the last 10 |
 | `nx809j-gnss` (+ service) | GPS: while geoclue is connected to `/run/nx809j-gnss/nmea.sock`, runs a location session on the modem (QMI LOC) and writes NMEA for every fix; idle otherwise. Unlocks the GNSS engine, which comes locked |
 | `share/nx809j/geoclue.conf`, `tmpfiles.d/nx809j-geoclue.conf` | geoclue's NMEA source set to that socket, linked into `/etc/geoclue/conf.d` (geoclue reads no other place) |
-| `nx809j-privacy` (+ user service) | Privacy switches from `~/.config/denial/privacy.json` (Settings) into PipeWire's `privacy` metadata and, for braun and `nx809j-privacy-system`, `/run/nx809j-privacy/users/<uid>.json`; what uses the microphone, camera and location into `$XDG_RUNTIME_DIR/denial/privacy-usage.json` for the status bar; every app that used each into `~/.local/state/denial/privacy-seen.json` for Settings' lists |
+| `nx809j-privacy` (+ user service) | Privacy switches from `~/.config/larks/privacy.json` (Settings) into PipeWire's `privacy` metadata and, for braun and `nx809j-privacy-system`, `/run/nx809j-privacy/users/<uid>.json`; what uses the microphone, camera and location into `$XDG_RUNTIME_DIR/larks/privacy-usage.json` for the status bar; every app that used each into `~/.local/state/larks/privacy-seen.json` for Settings' lists |
 | `nx809j-privacy-system` (+ service, `tmpfiles.d/nx809j-privacy.conf`) | Apps switched off for location become geoclue rules (`allowed=false`, linked in as `/etc/geoclue/conf.d/95-nx809j-privacy.conf`; geoclue restarts when they change), and which apps geoclue gives a location, from the bus, into `/run/nx809j-privacy/location.json`. Apps are known by the desktop id they give geoclue |
-| `wireplumber/scripts/nx809j-privacy.lua` (+ `50-nx809j-privacy.conf`) | Hides microphones and cameras from apps switched off, globally or per app (by the binary name the app reports: no sandbox). Location is switched by Denial's geoclue agent (all apps) and `nx809j-privacy-system` (per app); braun reads the camera switches itself |
-| `nx809j-reboot-linux` (+ "Reboot to Linux" launcher), `nx809j-reboot-android`, `nx809j-canoe-once.service` | Dual boot: every reboot from Linux comes back to Linux through Canoe's `linux-abl` entry (ABL sets up KeyMint for the fingerprint): `nx809j-canoe-once.service` (in `reboot.target`) arms the boot-once record in `misc` on reboot when nothing else is pending. `nx809j-reboot-linux` arms it and reboots; `nx809j-reboot-android` (Denial's Restart > Android) clears it and tells that service to stand down. Power off is untouched (power on starts Android). See `uefi/README.md`; the scripts need passwordless sudo when run as a user |
-| `80-nx809j.preset` | Which of these services (and rmtfs, tqftpserv) systemd enables. ModemManager is left to you: the Fedora image uses dmail (`phonewave-nx809j`) instead, and the two conflict |
+| `wireplumber/scripts/nx809j-privacy.lua` (+ `50-nx809j-privacy.conf`) | Hides microphones and cameras from apps switched off, globally or per app (by the binary name the app reports: no sandbox). Location is switched by Larks's geoclue agent (all apps) and `nx809j-privacy-system` (per app); braun reads the camera switches itself |
+| `nx809j-reboot-linux` (+ "Reboot to Linux" launcher), `nx809j-reboot-android`, `nx809j-canoe-once.service` | Dual boot: every reboot from Linux comes back to Linux through Canoe's `linux-abl` entry (ABL sets up KeyMint for the fingerprint): `nx809j-canoe-once.service` (in `reboot.target`) arms the boot-once record in `misc` on reboot when nothing else is pending. `nx809j-reboot-linux` arms it and reboots; `nx809j-reboot-android` (Larks's Restart > Android) clears it and tells that service to stand down. Power off is untouched (power on starts Android). See `uefi/README.md`; the scripts need passwordless sudo when run as a user |
+| `80-nx809j.preset` | Which of these services (and rmtfs, tqftpserv) systemd enables. ModemManager is left to you: the Fedora image uses dmail (`larks-phone-nx809j`) instead, and the two conflict |
 
 The Android side (KernelSU module with an Action button, LSPosed item
 **Linux** in the power menu's restart options) is
@@ -42,8 +42,8 @@ The services above need these from the distribution:
 | Purpose | Fedora |
 |---|---|
 | Modem file system and firmware servers | `rmtfs`, `qrtr`; `tqftpserv` (`fedora/rpm/tqftpserv.spec`) |
-| Mobile data, calls | `phonewave-nx809j` (dmail, callaudio; `fedora/rpm`) |
-| Call audio | `hexagonrpc` (`fedora/rpm/hexagonrpc.spec`), `phonewave-nx809j` |
+| Mobile data, calls | `larks-phone-nx809j` (dmail, callaudio; `fedora/rpm`) |
+| Call audio | `hexagonrpc` (`fedora/rpm/hexagonrpc.spec`), `larks-phone-nx809j` |
 | Network | `NetworkManager`, `systemd-resolved` |
 | Boot slot marking | `qbootctl` (`fedora/rpm/qbootctl.spec`) |
 | Reading persist (MAC, BT address) | `e2fsprogs` |
@@ -74,17 +74,17 @@ Calls need `qcom/kaanapali/nubia/nx809j/voice.bin`, the graphs the kernel's
 q6apm voice session runs. It is built from the phone's stock ACDB, so it is
 vendor data: never in git and in no public image. `audio/voice.toml` says what
 to ask of the ACDB. The generator is
-[Phonewave](https://github.com/denialwm/phonewave)'s `services/audio/voicegen`
-(gcc, autotools, Python 3.11 or later; any Linux PC). With `DENIAL_BUILD` as
-for `scripts/build-denial.sh`, and with the ACDB from Android's
+[LarksPhone](https://github.com/Reixo0/larks-phone)'s `services/audio/voicegen`
+(gcc, autotools, Python 3.11 or later; any Linux PC). With `LARKS_BUILD` as
+for `scripts/build-larks.sh`, and with the ACDB from Android's
 `/vendor/etc/acdbdata` in `dump/vendor-audio/acdbdata`:
 
 ```bash
-make -C ~/denial-build/phonewave/services/audio/voicegen
+make -C ~/larks-build/larksphone/services/audio/voicegen
 ```
 
 ```bash
-python3 ~/denial-build/phonewave/services/audio/voicegen/voiceprofile.py device/audio/voice.toml dump/vendor-audio/nx809j-voice.bin --vault dump
+python3 ~/larks-build/larksphone/services/audio/voicegen/voiceprofile.py device/audio/voice.toml dump/vendor-audio/nx809j-voice.bin --vault dump
 ```
 
 `scripts/firmware-files.sh` picks it up from there. For

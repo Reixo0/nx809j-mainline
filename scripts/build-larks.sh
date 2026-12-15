@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Cross-build Denial, Phonewave's services and Denial's apps on an x86-64 host,
+# Cross-build Larks, LarksPhone's services and Larks's apps on an x86-64 host,
 # with the phone's own libraries as the sysroot. Leaves what scripts/fedora-pkgs.sh
-# packs in $DENIAL_BUILD/stage/{denial,phonewave,apps}.
+# packs in $LARKS_BUILD/stage/{larks,larks-phone,apps}.
 #
-#   DENIAL_BUILD=dir scripts/build-denial.sh   (default: ~/denial-build)
+#   LARKS_BUILD=dir scripts/build-larks.sh   (default: ~/larks-build)
 #   SYSROOT=dir STAGE=dir: another phone's /usr and output directory (default
-#   $DENIAL_BUILD/sysroot and $DENIAL_BUILD/stage), e.g. a Fedora sysroot,
+#   $LARKS_BUILD/sysroot and $LARKS_BUILD/stage), e.g. a Fedora sysroot,
 #   whose libraries are in usr/lib64
 #
-# Needs: $DENIAL_BUILD/sysroot, a copy of a phone's /usr with
+# Needs: $LARKS_BUILD/sysroot, a copy of a phone's /usr with
 #   seatd libinput wayland libxkbcommon libdrm mesa gtk3 fontconfig installed,
 #   and a "lib -> usr/lib" link; clang, lld, rustup with the aarch64 target.
-# Clones into $DENIAL_BUILD what isn't there; the first run builds the Flutter
-# engine twice (about an hour on 20 cores, 30 GB in ~/.cache/denial).
+# Clones into $LARKS_BUILD what isn't there; the first run builds the Flutter
+# engine twice (about an hour on 20 cores, 30 GB in ~/.cache/larks).
 set -euo pipefail
-W=$(realpath "${DENIAL_BUILD:-$HOME/denial-build}")
+W=$(realpath "${LARKS_BUILD:-$HOME/larks-build}")
 S=$(realpath "${SYSROOT:-$W/sysroot}")
 [[ -d $S/usr/lib/pkgconfig || -d $S/usr/lib64/pkgconfig ]] || { echo "no sysroot in $S" >&2; exit 1; }
 TARGET=aarch64-unknown-linux-gnu
@@ -25,33 +25,33 @@ mkdir -p "$OUT" "$CC_DIR"
 clone() {  # owner name branch
   [[ -d $W/$2 ]] || git clone --branch "$3" "https://github.com/$1/$2.git" "$W/$2"
 }
-# Denial, Phonewave and the apps are our forks: their main carries this phone's
-# changes. gpui-touch is used as upstream has it.
-clone Reixo0 denial main; clone Reixo0 phonewave main; clone Reixo0 denial-apps main
-clone denialwm gpui-touch main
+# Larks, LarksPhone and the apps are our forks: their main carries this phone's
+# changes. larks-gpui is our fork too (touch input).
+clone Reixo0 larks main; clone Reixo0 larks-phone main; clone Reixo0 larks-apps main
+clone Reixo0 larks-gpui main
 
-export DENIAL_BUILD_JOBS=$JOBS
-export DENIAL_USER_CACHE=$HOME/.cache/denial
-export DENIAL_PC_DEPENDENCY_ROOT=$DENIAL_USER_CACHE/pc-dependencies
-export DENIAL_FLUTTER_ENGINE_CACHE_ROOT=$DENIAL_USER_CACHE/flutter-engine
-ENGINE_SRC=$DENIAL_FLUTTER_ENGINE_CACHE_ROOT/checkout/engine/src
-HOST_OUT=$DENIAL_FLUTTER_ENGINE_CACHE_ROOT/build/out/denial_host_release
-ARM_ROOT=$DENIAL_FLUTTER_ENGINE_CACHE_ROOT/build-arm64
-ARM_NAME=denial_linux_arm64_release
+export LARKS_BUILD_JOBS=$JOBS
+export LARKS_USER_CACHE=$HOME/.cache/larks
+export LARKS_PC_DEPENDENCY_ROOT=$LARKS_USER_CACHE/pc-dependencies
+export LARKS_FLUTTER_ENGINE_CACHE_ROOT=$LARKS_USER_CACHE/flutter-engine
+ENGINE_SRC=$LARKS_FLUTTER_ENGINE_CACHE_ROOT/checkout/engine/src
+HOST_OUT=$LARKS_FLUTTER_ENGINE_CACHE_ROOT/build/out/larks_host_release
+ARM_ROOT=$LARKS_FLUTTER_ENGINE_CACHE_ROOT/build-arm64
+ARM_NAME=larks_linux_arm64_release
 ARM_OUT=$ARM_ROOT/out/$ARM_NAME
-FLUTTER=$DENIAL_PC_DEPENDENCY_ROOT/flutter/bin/flutter
+FLUTTER=$LARKS_PC_DEPENDENCY_ROOT/flutter/bin/flutter
 
 # Flutter engine: the host's and the phone's
-(cd "$W/denial"
- [[ -x $FLUTTER ]] || tools/denial-pc bootstrap
- tools/denial-flutter-engine prepare-app-build)
-# gpui-touch follows Zed, which needs this Rust
+(cd "$W/larks"
+ [[ -x $FLUTTER ]] || tools/larks-pc bootstrap
+ tools/larks-flutter-engine prepare-app-build)
+# larks-gpui follows Zed, which needs this Rust
 export RUSTUP_TOOLCHAIN=1.100.0
 rustup target add "$TARGET"
 (cd "$ENGINE_SRC"
  tools=$ENGINE_SRC/flutter/third_party/depot_tools
  export PATH=$tools/.cipd_bin:$tools:$PATH DEPOT_TOOLS_UPDATE=0
- export VPYTHON_VIRTUALENV_ROOT=$DENIAL_FLUTTER_ENGINE_CACHE_ROOT/vpython
+ export VPYTHON_VIRTUALENV_ROOT=$LARKS_FLUTTER_ENGINE_CACHE_ROOT/vpython
  [[ -f $ARM_OUT/args.gn ]] || ./flutter/tools/gn --runtime-mode=release --linux --linux-cpu=arm64 \
    --enable-fontconfig --out-dir="$ARM_ROOT" --target-dir=$ARM_NAME
  /usr/bin/ninja -C "$ARM_OUT" -j "$JOBS" libflutter_engine.so clang_x64/gen_snapshot flutter_patched_sdk)
@@ -60,7 +60,7 @@ rustup target add "$TARGET"
 VIEW=$OUT/engine-view
 rm -rf "$VIEW"; mkdir -p "$VIEW/out/$ARM_NAME"
 ln -s "$ENGINE_SRC/flutter" "$VIEW/flutter"
-ln -s "$HOST_OUT" "$VIEW/out/denial_host_release"
+ln -s "$HOST_OUT" "$VIEW/out/larks_host_release"
 for p in "$ARM_OUT"/*; do
   [[ ${p##*/} == gen_snapshot ]] || ln -s "$p" "$VIEW/out/$ARM_NAME/${p##*/}"
 done
@@ -69,10 +69,10 @@ assemble() {  # application directory, output
   # assemble keeps an old icon subset, without icons added since, unless
   # the font is gone
   rm -f "$2/flutter_assets/fonts/MaterialIcons-Regular.otf"
-  (cd "$W/denial/$1"
+  (cd "$W/larks/$1"
    "$FLUTTER" pub get --enforce-lockfile
    "$FLUTTER" assemble --local-engine-src-path="$VIEW" --local-engine=$ARM_NAME \
-     --local-engine-host=denial_host_release --suppress-analytics --resource-pool-size="$JOBS" \
+     --local-engine-host=larks_host_release --suppress-analytics --resource-pool-size="$JOBS" \
      --output="$2" -dTargetFile=lib/main.dart -dBuildMode=release -dTargetPlatform=linux-arm64 \
      -dDartObfuscation=false -dTrackWidgetCreation=true -dTreeShakeIcons=true \
      release_bundle_linux-arm64_assets)
@@ -101,16 +101,16 @@ cross() {  # directory, cargo arguments
 }
 export CARGO_TARGET_DIR=$OUT/rust
 D=$CARGO_TARGET_DIR/$TARGET/release
-cross "$W/denial/compositor" --features flutter,ui-development --bin deniald --bin denialctl --bin denial-ui
-cross "$W/denial/compositor" -p denial-portal
-cross "$W/denial/compositor" -p denial-polkit-agent
-cross "$W/denial/native_app" --bin denial-app
+cross "$W/larks/compositor" --features flutter,ui-development --bin larksd --bin larksctl --bin larks-ui
+cross "$W/larks/compositor" -p larks-portal
+cross "$W/larks/compositor" -p larks-polkit-agent
+cross "$W/larks/native_app" --bin larks-app
 export CARGO_TARGET_DIR=$OUT/pw-rust
 PW=$CARGO_TARGET_DIR/$TARGET/release
-for s in haptics/hapticd sensors/steinerd camera/braun modem/dmail audio/callaudio screen/screen-record wallpaper/wallpaper-depth; do cross "$W/phonewave/services/$s"; done
+for s in haptics/hapticd sensors/steinerd camera/braun modem/dmail audio/callaudio screen/screen-record wallpaper/wallpaper-depth; do cross "$W/larks-phone/services/$s"; done
 export CARGO_TARGET_DIR=$OUT/apps-rust
 AP=$CARGO_TARGET_DIR/$TARGET/release
-for a in camera sensors settings calls messages markup; do cross "$W/denial-apps/apps/$a"; done
+for a in camera sensors settings calls messages markup; do cross "$W/larks-apps/apps/$a"; done
 
 # Stage what each package holds
 ST=$(realpath -m "${STAGE:-$W/stage}"); rm -rf "$ST"
@@ -120,23 +120,23 @@ bundle() {  # assembly, destination
   install -m755 "$1/lib/libapp.so" "$ARM_OUT/libflutter_engine.so" "$2/lib/"
   install -m644 "$ARM_OUT/icudtl.dat" "$2/data/"
 }
-n=$ST/denial; mkdir -p "$n/native"
-install -m755 "$D"/{deniald,denialctl,denial-ui,denial-portal,denial-polkit-agent} "$n/native/"
+n=$ST/larks; mkdir -p "$n/native"
+install -m755 "$D"/{larksd,larksctl,larks-ui,larks-portal,larks-polkit-agent} "$n/native/"
 bundle "$OUT/shell-assembly" "$n/shell"
 bundle "$OUT/settings-assembly" "$n/settings"
-install -m755 "$D/denial-app" "$n/settings/denial-settings"
+install -m755 "$D/larks-app" "$n/settings/larks-settings"
 bundle "$OUT/polkit-assembly" "$n/polkit"
-install -m755 "$D/denial-app" "$n/polkit/denial-app"
-git -C "$W/denial" rev-parse HEAD > "$n/source-commit"
-install -Dm644 "$W/denial/compositor/text-prediction/data/es.dkl" "$n/keyboard/languages/es.dkl"
+install -m755 "$D/larks-app" "$n/polkit/larks-app"
+git -C "$W/larks" rev-parse HEAD > "$n/source-commit"
+install -Dm644 "$W/larks/compositor/text-prediction/data/es.dkl" "$n/keyboard/languages/es.dkl"
 mkdir -p "$n/portal"
-install -m644 "$W/denial/packaging/denial-polkit-agent.service" "$n/portal/"
-for f in denial-portal.service denial-portals.conf denial.portal xdg-desktop-portal-wlr-Denial \
-    org.freedesktop.impl.portal.desktop.denial.service; do
-  install -m644 "$W/denial/packaging/arch/$f" "$n/portal/"
+install -m644 "$W/larks/packaging/larks-polkit-agent.service" "$n/portal/"
+for f in larks-portal.service larks-portals.conf larks.portal xdg-desktop-portal-wlr-Larks \
+    org.freedesktop.impl.portal.desktop.larks.service; do
+  install -m644 "$W/larks/packaging/arch/$f" "$n/portal/"
 done
 
-n=$ST/phonewave; P=$W/phonewave/services; R=$W/phonewave/devices/nx809j/rootfs
+n=$ST/larks-phone; P=$W/larks-phone/services; R=$W/larks-phone/devices/nx809j/rootfs
 mkdir -p "$n/usr/bin" "$n/usr/lib/systemd/system" "$n/usr/share/dbus-1/system-services" \
   "$n/usr/share/dbus-1/system.d" "$n/usr/lib/sysusers.d" "$n/usr/lib/udev/rules.d" \
   "$n/usr/share/braun/sensors" "$n/etc/braun" "$n/etc/hapticd" "$n/etc/dmail" \
@@ -168,22 +168,22 @@ install -m644 "$R/etc/hapticd/config.json" "$n/etc/hapticd/"
 install -m644 "$R/usr/lib/udev/rules.d/70-hapticd-aw86927-haptics.rules" "$n/usr/lib/udev/rules.d/"
 
 n=$ST/apps; mkdir -p "$n/usr/bin" "$n/usr/share/applications" \
-  "$n/usr/share/icons/hicolor/512x512/apps" "$n/usr/share/licenses/denial-apps-nx809j"
+  "$n/usr/share/icons/hicolor/512x512/apps" "$n/usr/share/licenses/larks-apps-nx809j"
 # Messages keeps its name: Calls and its notifier look for "messages"
-for a in camera:Camera:denial-camera sensors:Sensors:denial-sensors settings:Settings:denial-phone-settings \
-    calls:Calls:denial-calls messages:Messages:messages markup:Markup:denial-markup; do
+for a in camera:Camera:larks-camera sensors:Sensors:larks-sensors settings:Settings:larks-phone-settings \
+    calls:Calls:larks-calls messages:Messages:messages markup:Markup:larks-markup; do
   IFS=: read -r d N b <<< "$a"
   install -m755 "$AP/$d" "$n/usr/bin/$b"
   sed "s|^Exec=[^ ]*|Exec=/usr/bin/$b|; s|^Name=Settings\$|Name=Phone Settings|" \
-    "$W/denial-apps/apps/$d/org.denialwm.$N.desktop" > "$n/usr/share/applications/org.denialwm.$N.desktop"
-  install -m644 "$W/denial-apps/apps/$d/org.denialwm.$N.png" "$n/usr/share/icons/hicolor/512x512/apps/"
+    "$W/larks-apps/apps/$d/org.larks.$N.desktop" > "$n/usr/share/applications/org.larks.$N.desktop"
+  install -m644 "$W/larks-apps/apps/$d/org.larks.$N.png" "$n/usr/share/icons/hicolor/512x512/apps/"
 done
 install -m755 "$AP"/{calls-ringer,messages-notifier} "$n/usr/bin/"
 mkdir -p "$n/usr/lib/systemd/user"
 for u in calls/packaging/calls-ringer messages/packaging/messages-notifier; do
-  sed 's|^ExecStart=.*/|ExecStart=/usr/bin/|' "$W/denial-apps/apps/$u.service" > "$n/usr/lib/systemd/user/${u##*/}.service"
+  sed 's|^ExecStart=.*/|ExecStart=/usr/bin/|' "$W/larks-apps/apps/$u.service" > "$n/usr/lib/systemd/user/${u##*/}.service"
 done
-install -m644 "$W/denial-apps/LICENSE.md" "$n/usr/share/licenses/denial-apps-nx809j/"
+install -m644 "$W/larks-apps/LICENSE.md" "$n/usr/share/licenses/larks-apps-nx809j/"
 
 if find "$ST" -type f -perm /111 ! -name '*.toml' -exec file {} + | grep ELF | grep -v 'ARM aarch64'; then
   echo "not everything is aarch64" >&2; exit 1

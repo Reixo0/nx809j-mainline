@@ -1,5 +1,5 @@
 # The NX809J's voice call profile, qcom/kaanapali/nubia/nx809j/voice.bin: what
-# phonewave's services/audio/voicegen asks of the stock ACDB, and the host-side
+# larksphone's services/audio/voicegen asks of the stock ACDB, and the host-side
 # settings it adds. The kernel's q6apm voice session runs the result.
 #
 #   voiceprofile.py device/audio/voice.toml dump/vendor-audio/nx809j-voice.bin --vault dump

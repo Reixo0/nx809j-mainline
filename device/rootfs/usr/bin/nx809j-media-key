@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dispatch a media playback key to the Droidloom Android container when no
+# Dispatch a media playback key to the LarksDroid Android container when no
 # native MPRIS player is active on the host session D-Bus.
 set -eu
 

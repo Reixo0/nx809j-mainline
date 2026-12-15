@@ -24,7 +24,7 @@ copr-cli whoami >/dev/null || { echo "copr-cli has no token: ~/.config/copr" >&2
 
 if ! copr-cli get "$PROJECT" >/dev/null 2>&1; then
   copr-cli create "$PROJECT" --chroot "$CHROOT" \
-    --description "Mainline Linux for the Nubia RedMagic 11 Pro (NX809J): kernel, device files, Denial and the phone services" \
+    --description "Mainline Linux for the Nubia RedMagic 11 Pro (NX809J): kernel, device files, Larks and the phone services" \
     --instructions "Images from https://github.com/Reixo0/nx809j-mainline come with this repository set up."
 fi
 

@@ -4,7 +4,7 @@
 # packaging (mzakamin-hub/iceland-mainline, packaging/iris-vaapi) for the
 # HFI gen2 firmware this phone shares, 0003 lets it work inside Firefox's
 # RDD sandbox. Needs the kernel's qcom_iris.decode_order_output (patch 0293);
-# the option, the dma_heap rule and LIBVA_DRIVER_NAME=vpu for Denial's apps
+# the option, the dma_heap rule and LIBVA_DRIVER_NAME=vpu for Larks's apps
 # are in nx809j-device.
 %global commit 9852479288b088699ae0c0b4c848dbda58bf7391
 %global shortcommit 9852479

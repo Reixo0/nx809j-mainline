@@ -81,7 +81,7 @@ for n in adsp adsp_dtb cdsp cdsp_dtb modem modem_dtb ipa_fws; do
 done
 
 # Goodix fingerprint app, which Linux loads into the TEE itself. Built from
-# b00 as Phonewave does: the .mdt's copy of the hash segment would land in
+# b00 as LarksPhone does: the .mdt's copy of the hash segment would land in
 # the padding after the headers, a layout QTEE was never shown.
 squash goodixfp64 b00
 

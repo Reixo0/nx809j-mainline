@@ -1,0 +1,5 @@
+[Unit]
+Description=Larks graphical session
+Documentation=https://github.com/Reixo0/larks
+BindsTo=graphical-session.target
+Before=graphical-session.target

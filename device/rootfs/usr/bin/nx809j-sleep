@@ -18,7 +18,7 @@ phone awake:
   - a logind "sleep" block inhibitor (systemd-inhibit, or the file
     /run/nx809j-sleep/hold for debugging),
   - sound playing on any output (music, a ringing alarm or call),
-  - an Android app holding a partial wakelock (Droidloom's Android has no
+  - an Android app holding a partial wakelock (LarksDroid's Android has no
     kernel to pass it to), each for at most WAKELOCK_MAX: a misbehaving app
     cannot keep the phone up all night,
   - a call in dmail,
@@ -177,7 +177,7 @@ WIFI_CONNECTING_MAX = 45
 HOLD = "/run/nx809j-sleep/hold"
 IPA_WAKEUP = "/sys/devices/platform/soc@0/3f40000.ipa/power/wakeup"
 ALARM_WAKEUP = "/sys/bus/platform/devices/alarmtimer.*/power/wakeup"
-ANDROID_LINKS_HELD = "/run/nx809j-droidloom-links/held"
+ANDROID_LINKS_HELD = "/run/nx809j-larksdroid-links/held"
 # Android's address on its Wi-Fi and mobile data links, by host link prefix
 ANDROID_ADDRESSES = {"dlh": "10.177.0.2", "dlm": "10.177.0.6"}
 RTC = "/sys/class/rtc/rtc0/wakealarm"
@@ -277,7 +277,7 @@ def net_bytes():
 # Traffic that shows an app at work, counted by nftables: Android's internet
 # traffic (routed through its links, either way) and the phone's own unicast
 # on Wi-Fi and mobile data. Left out: Linux talking to Android itself (adb,
-# Droidloom's services: its adb link alone sends a keepalive every second),
+# LarksDroid's services: its adb link alone sends a keepalive every second),
 # multicast announcements after each resume, ARP, and received Wi-Fi frames
 # (other devices' broadcasts never stop).
 COUNT_TABLE = "nx809j_sleep"
@@ -340,7 +340,7 @@ def wakeup_active():
 
 
 def android(*args, timeout=10):
-    """Runs a command in Droidloom's Android, or returns None without it."""
+    """Runs a command in LarksDroid's Android, or returns None without it."""
     pid = run(["pgrep", "-x", "logd"]).split()
     if not pid:
         return None
@@ -856,7 +856,7 @@ def settle(minimum, android_due):
 
 
 def android_link_has_uplink(name):
-    """Whether nx809j-droidloom-uplink last saw an uplink for this Android
+    """Whether nx809j-larksdroid-uplink last saw an uplink for this Android
     link (yes when it has not looked at it)."""
     try:
         with open(os.path.join(os.path.dirname(ANDROID_LINKS_HELD), name)) as f:
@@ -866,7 +866,7 @@ def android_link_has_uplink(name):
 
 
 def android_net(up, cable=True, ipa=False):
-    """Plug Droidloom's virtual cable in or out.
+    """Plug LarksDroid's virtual cable in or out.
 
     Unplugged with `ipa` False, mobile data does not wake the phone either.
     It does by default: the modem crashed in sleep once when a bearer switch
@@ -884,7 +884,7 @@ def android_net(up, cable=True, ipa=False):
     they fire at the next wakeup. Alarm clocks still ring: suspend() sets
     the RTC for them itself."""
     if cable:
-        # nx809j-droidloom-uplink plugs out a link whose uplink is gone and
+        # nx809j-larksdroid-uplink plugs out a link whose uplink is gone and
         # leaves the links to this while held
         try:
             if up:
@@ -1244,7 +1244,7 @@ def android_push_up():
 
 def android_reset(ss, *states, port=()):
     """Reset Android's internet connections in these states. Connections to
-    the host (Droidloom's own services) are left alone."""
+    the host (LarksDroid's own services) are left alone."""
     select = [w for state in states for w in ("state", state)]
     peers = set()
     for line in run([*ss, "-tnH", *select, *port]).splitlines():

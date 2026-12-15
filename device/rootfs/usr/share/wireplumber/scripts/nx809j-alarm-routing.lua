@@ -218,7 +218,7 @@ end)
 
 -- Android ACTION_AUDIO_BECOMING_NOISY: when the default output goes from
 -- wired/Bluetooth/USB headphones to the phone speaker, pause the active MPRIS
--- players (Linux and Droidloom Android apps). Like Android's AudioService,
+-- players (Linux and LarksDroid Android apps). Like Android's AudioService,
 -- media is muted first and for a short window, so nothing plays out of the
 -- speaker while the players take their time to pause. Only the media role
 -- loopback is muted; ringtones, alarms and notifications are untouched.

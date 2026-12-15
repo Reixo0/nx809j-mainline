@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Phonewave's Goodix fingerprint stack on the NX809J's Fedora, in
+# Install LarksPhone's Goodix fingerprint stack on the NX809J's Fedora, in
 # overlay mode: templates and secure-storage updates stay in private Linux
 # files; persist and RPMB are only read (canonical mode is never used).
 #
@@ -9,8 +9,8 @@
 # drop-ins, sudo rule from device/rootfs), fprintd, and libfprint's build
 # dependencies (meson ninja-build gcc glib2-devel libgusb-devel libgudev-devel
 # pixman-devel).
-# Needs on the PC: the Phonewave checkout and its pinned sources in
-# ~/.cache/phonewave/src (services/fingerprint/goodix/build.py clones them),
+# Needs on the PC: the LarksPhone checkout and its pinned sources in
+# ~/.cache/larksphone/src (services/fingerprint/goodix/build.py clones them),
 # clang, lld, llvm-ar, cargo, the Fedora sysroot and the Goodix app segments
 # (FW, default dump/firmware/vendor_firmware_mnt/image).
 #
@@ -21,16 +21,16 @@ set -eu
 
 HOST=${1:-alarm@172.16.42.1}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-PHONEWAVE=${PHONEWAVE:-/home/user/denial-build/phonewave}
-SYSROOT=${SYSROOT:-/home/user/denial-build/sysroot-fedora}
+LARKSPHONE=${LARKSPHONE:-/home/user/larks-build/larks-phone}
+SYSROOT=${SYSROOT:-/home/user/larks-build/sysroot-fedora}
 FW=${FW:-$REPO/dump/firmware/vendor_firmware_mnt/image}
-CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/phonewave
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/larksphone
 OUT=$CACHE/nx809j/fingerprint
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 # No aarch64 gcc and no static glibc here: clang against the Fedora sysroot,
-# linked dynamically to the phone's own glibc (Phonewave asks for -static).
+# linked dynamically to the phone's own glibc (LarksPhone asks for -static).
 cat > "$WORK/cc" <<EOF
 #!/bin/sh
 for a; do shift; [ "\$a" = -static ] || set -- "\$@" "\$a"; done
@@ -39,14 +39,14 @@ EOF
 chmod +x "$WORK/cc"
 
 echo "Building the Goodix stack"
-python3 "$PHONEWAVE/services/fingerprint/goodix/build.py" --firmware "$FW" \
+python3 "$LARKSPHONE/services/fingerprint/goodix/build.py" --firmware "$FW" \
   --kernel "$REPO/linux" --cc "$WORK/cc" --ar llvm-ar > "$WORK/build.log" 2>&1 ||
   { tail -20 "$WORK/build.log"; exit 1; }
 "$WORK/cc" -std=gnu11 -O2 -Wall -Wextra -Werror -o "$OUT/goodix-contact" \
-  "$PHONEWAVE/services/fingerprint/goodix/goodix-contact.c"
+  "$LARKSPHONE/services/fingerprint/goodix/goodix-contact.c"
 
 echo "Packing libfprint with the uff driver"
-python3 "$PHONEWAVE/services/fingerprint/uff/build/snapshot_libfprint.py" nx809j >/dev/null
+python3 "$LARKSPHONE/services/fingerprint/uff/build/snapshot_libfprint.py" nx809j >/dev/null
 LIBFPRINT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["archive"])' \
   "$OUT/libfprint/source-manifest.json")
 

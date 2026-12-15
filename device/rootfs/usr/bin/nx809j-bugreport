@@ -101,13 +101,13 @@ def read_text_safe(path: str | Path) -> str:
         return f"<unreadable: {exc}>"
 
 
-def collect_deniald_threads() -> str:
+def collect_larksd_threads() -> str:
     out = []
-    pids = run_cmd(["pgrep", "-x", "deniald"], timeout=2.0).strip().splitlines()
+    pids = run_cmd(["pgrep", "-x", "larksd"], timeout=2.0).strip().splitlines()
     if not pids:
-        return "deniald: not running\n"
+        return "larksd: not running\n"
     for pid in pids:
-        out.append(f"=== deniald PID {pid} ===")
+        out.append(f"=== larksd PID {pid} ===")
         out.append(f"cmdline: {read_text_safe(f'/proc/{pid}/cmdline').replace(chr(0), ' ')}")
         for tid_dir in sorted(glob.glob(f"/proc/{pid}/task/*")):
             tid = os.path.basename(tid_dir)
@@ -221,8 +221,8 @@ def capture_bugreport(reason: str = "gesture") -> Path:
             [
                 "systemctl",
                 "is-active",
-                "nx809j-denial",
-                "droidloom",
+                "nx809j-larks",
+                "larksdroid",
                 "fprintd",
                 "nx809j-sleep",
                 "nx809j-gamepad",
@@ -231,16 +231,16 @@ def capture_bugreport(reason: str = "gesture") -> Path:
             ],
             timeout=3.0,
         ),
-        "=== deniald Threads ===",
-        collect_deniald_threads(),
+        "=== larksd Threads ===",
+        collect_larksd_threads(),
         "=== Top Processes (by CPU) ===",
         run_cmd(["ps", "-eo", "pid,ppid,stat,pcpu,pmem,rss,comm", "--sort=-pcpu"], timeout=3.0)[:6000],
     ]
     (dest / "summary.txt").write_text("\n".join(summary_parts))
 
-    (dest / "journal-denial.txt").write_text(
+    (dest / "journal-larks.txt").write_text(
         run_cmd(
-            ["journalctl", "-u", "nx809j-denial", "--since", "15 min ago", "-n", "2000", "--no-pager"],
+            ["journalctl", "-u", "nx809j-larks", "--since", "15 min ago", "-n", "2000", "--no-pager"],
             timeout=6.0,
         )
     )

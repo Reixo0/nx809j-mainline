@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Frame times of Denial's phone UI at 144 Hz, measured like Android's gfxinfo.
+"""Frame times of Larks's phone UI at 144 Hz, measured like Android's gfxinfo.
 
 Runs on the PC. Over ssh it drives the same gesture on the phone each time
-(touch events written into the real touchscreen, so Denial sees a finger)
-and records every Flutter frame through Denial's benchmark socket
-(plugins/denial_desktop/lib/src/dev/desktop_benchmark_binding.dart).
+(touch events written into the real touchscreen, so Larks sees a finger)
+and records every Flutter frame through Larks's benchmark socket
+(plugins/larks_desktop/lib/src/dev/desktop_benchmark_binding.dart).
 
-  scripts/denial-frametime.py [--host H] [--runs N] [--json FILE] [SCENARIO...]
+  scripts/larks-frametime.py [--host H] [--runs N] [--json FILE] [SCENARIO...]
 
 Scenarios: idle, drawer-open, drawer-scroll, shade, recents (default: all).
 Each starts and ends on the home screen. The phone must be unlocked.
 
-The socket exists only when $XDG_RUNTIME_DIR/denial/benchmark.enabled was
-there when Denial started; --enable creates it and restarts nx809j-denial
+The socket exists only when $XDG_RUNTIME_DIR/larks/benchmark.enabled was
+there when Larks started; --enable creates it and restarts nx809j-larks
 (which also restarts Android).
 
 Reported per scenario, over all runs: frames; fps while something moves
@@ -50,7 +50,7 @@ ANDROID = {
 PHONE = r'''
 import json, os, socket, struct, sys, time
 
-SOCK = "/run/user/1000/denial/benchmark.sock"
+SOCK = "/run/user/1000/larks/benchmark.sock"
 DEV = "/dev/input/event5"            # synaptics_tcm_touch
 SCALE = 10                           # touch units per screen pixel
 W, H = 1216, 2688
@@ -93,7 +93,7 @@ def tap(x, y):
     swipe(x, y, x, y, 8, hold_ms=50)
 
 def home():
-    """Back to home: a tap on an empty part of it (Denial's recents goes home
+    """Back to home: a tap on an empty part of it (Larks's recents goes home
     on it, home ignores it). The bottom-edge swipe opens recents from home."""
     tap(W / 2, 1800)
     time.sleep(1.2)
@@ -220,14 +220,14 @@ def main():
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--json", help="also save the raw frames here")
     ap.add_argument("--enable", action="store_true",
-                    help="create the benchmark marker and restart nx809j-denial")
+                    help="create the benchmark marker and restart nx809j-larks")
     args = ap.parse_args()
 
     if args.enable:
-        r = ssh(args.host, "touch /run/user/1000/denial/benchmark.enabled && "
-                "sudo systemctl restart nx809j-denial && sleep 10 && "
+        r = ssh(args.host, "touch /run/user/1000/larks/benchmark.enabled && "
+                "sudo systemctl restart nx809j-larks && sleep 10 && "
                 "systemctl --user restart calls-ringer; "
-                "test -S /run/user/1000/denial/benchmark.sock && echo ready")
+                "test -S /run/user/1000/larks/benchmark.sock && echo ready")
         print(r.stdout.strip() or r.stderr.strip())
         if "ready" not in r.stdout:
             sys.exit(1)
@@ -240,7 +240,7 @@ def main():
         with open(args.json, "w") as f:
             json.dump(data, f)
 
-    print(f"Denial frame times, 144 Hz (budget {VSYNC_US / 1000:.2f} ms), "
+    print(f"Larks frame times, 144 Hz (budget {VSYNC_US / 1000:.2f} ms), "
           f"{args.runs} run(s) each; ms")
     head = (f"{'scenario':14} {'frames':>6} {'fps':>5} {'skipped':>9} {'missed':>9}  "
             f"{'build p50/90/99':>17}  {'raster p50/90/99':>17}  "
