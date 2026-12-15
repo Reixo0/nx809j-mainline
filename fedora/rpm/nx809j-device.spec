@@ -43,8 +43,11 @@ chmod 0440 etc/sudoers.d/*
 # Files in /etc are the user's to edit: an update leaves an edited one be
 find . -mindepth 1 \( -type f -o -type l \) -printf '"/%%P"\n' |
   sed 's|^"/etc/|%%config(noreplace) "/etc/|' > %{_builddir}/files.list
-# Our own directories (those no other package owns)
+# Our own directories (those no other package owns). COPR's build root
+# lacks most of those packages, so rpm -qf misses some: sudo's 0750
+# sudoers.d, owned here too, would conflict with it
 find . -mindepth 1 -type d -printf '/%%P\n' | while read -r d; do
+  case $d in /etc/sudoers.d) continue ;; esac
   rpm -qf --quiet "$d" 2>/dev/null || echo "%%dir \"$d\""
 done >> %{_builddir}/files.list
 

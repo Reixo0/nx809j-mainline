@@ -47,7 +47,8 @@ pack "$st" kernel.tar.gz
 cp "$ROOT/fedora/rpm/nx809j.conf" "$T/SOURCES/"
 setspec linux-nx809j "${rel%%-*}.${base//-/}.r$n.g$h" "$rel"
 
-# Device files: Version is the date and time of the last change to them
+# Device files: Version is the date and time of the last change to them or
+# to their spec
 "$ROOT/scripts/build-topology.sh" >/dev/null
 st=$ROOT/out/fedora/device; rm -rf "$st"; mkdir -p "$st"
 cp -a "$ROOT/device/rootfs/usr" "$ROOT/device/rootfs/etc" "$st/"
@@ -58,7 +59,7 @@ install -Dm644 "$ROOT/device/audio/voice.toml" "$st/usr/share/nx809j/voice.toml"
 install -Dm644 "$ROOT/out/audio/qcom/kaanapali/Nubia-NX809J-tplg.bin" \
   "$st/usr/lib/firmware/qcom/kaanapali/Nubia-NX809J-tplg.bin"
 pack "$st" device-files.tar.gz
-setspec nx809j-device "$(git -C "$ROOT" log -1 --format=%cd --date=format:%Y%m%d.%H%M -- device audio firmware)"
+setspec nx809j-device "$(git -C "$ROOT" log -1 --format=%cd --date=format:%Y%m%d.%H%M -- device audio firmware fedora/rpm/nx809j-device.spec)"
 
 # Larks, LarksPhone's services and the apps. Version: the number of commits
 # and the commit of each one's source
