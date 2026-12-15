@@ -4,7 +4,9 @@
 # inside super), all read-only, with the same collector Android's
 # nx809j-firmware.sh uses. Then reboots once so the drivers find it.
 # nx809j-firmware-import.service runs it only while the firmware is missing.
-# A voice call profile at /var/lib/nx809j-firmware/voice.bin is installed too.
+# The voice call profile is built from the phone's own audio calibration
+# (vendor's ACDB) with nx809j-voicegen; one at /var/lib/nx809j-firmware/voice.bin
+# is used instead if present.
 #   nx809j-firmware-import [TARGET]   TARGET (a directory or FILE.tar) for a
 #   test: the firmware goes there instead, and nothing is rebooted.
 set -euo pipefail
@@ -71,6 +73,16 @@ mount_ro /dev/mapper/nx809j-fw-vendor vendor
 V=$work/vendor
 
 voice=/var/lib/nx809j-firmware/voice.bin
+VG=/usr/libexec/nx809j-voicegen
+if [[ ! -f $voice && -x $VG/voiceprofile.py ]]; then
+  # voice.toml names the ACDB as vendor-audio/acdbdata/... inside a "vault"
+  mkdir -p "$work/vault"; ln -s "$V/etc" "$work/vault/vendor-audio"
+  if python3 "$VG/voiceprofile.py" /usr/share/nx809j/voice.toml "$work/voice.bin" --vault "$work/vault"; then
+    voice=$work/voice.bin
+  else
+    echo "building the voice call profile failed: calls will have no audio" >&2
+  fi
+fi
 FW_ORIGIN="from the phone's partitions (slot $slot)" \
 VENDOR_FINGERPRINT=$(sed -n 's/^ro.vendor.build.fingerprint=//p' "$V/build.prop") \
 BASEBAND=unknown \

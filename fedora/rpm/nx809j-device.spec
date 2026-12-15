@@ -22,6 +22,8 @@ Requires:       python3 python3-evdev python3-xlib geoclue2 libgpiod-utils
 Requires:       iio-sensor-proxy zram-generator pipewire-utils
 # The first-boot firmware import on a Linux-only phone (lpdump, dmsetup)
 Requires:       android-tools device-mapper
+# Builds the voice call profile at first boot on Linux-only phones
+Recommends:     nx809j-voicegen
 Requires(posttrans): systemd
 
 %description
