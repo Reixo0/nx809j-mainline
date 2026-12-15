@@ -13,13 +13,14 @@
 # ones stay in the menu as backups (scripts/make-fedora-image.sh SINGLE_BOOT=1
 # writes /etc/kernel/{install.conf,cmdline,devicetree,entry-token}).
 %global krel 0
+# Release: raise it when the packaging changes but the kernel commit does not
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 %global _build_id_links none
 
 Name:           linux-nx809j
 Version:        0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Mainline Linux for the Nubia RedMagic 11 Pro (NX809J)
 License:        GPL-2.0-only
 URL:            https://github.com/Reixo0/linux
