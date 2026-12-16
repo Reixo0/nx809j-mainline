@@ -16,14 +16,35 @@ if mode ~= "both" and mode ~= "speaker" and mode ~= "output" then
   mode = "both"
 end
 
--- Extra passive links we own in "both" mode when default sink != Speaker.
+-- In "both" mode, while the default output is not the speaker (Bluetooth,
+-- wired or USB headphones), we add our own links from the alarm loopback to
+-- the speaker, one per channel, as Android plays alarms on the speaker and
+-- the headphones together.
+--
+-- The links are kept by state rather than made once: every change in the
+-- graph checks that each channel has a link to the speaker and makes the
+-- missing ones. A link can fail to be made, for example when WirePlumber's
+-- own link from the alarm to the speaker is still there for a moment after
+-- headphones connect (PipeWire refuses a second link between the same ports),
+-- and a link can go away with its ports. Either way it is made again, so the
+-- alarm doesn't stay off the speaker until the next change of output.
+CHANNELS = { "FL", "FR" }
+RETRY_MS = 500
+MAX_RETRIES = 20
+
+-- Our links by channel, and the channels whose link is being made.
 extra_links = {}
+pending = {}
+local failures = 0
+local retry_scheduled = false
 
 local function clear_extra_links ()
-  for _, link in ipairs (extra_links) do
+  for ch, link in pairs (extra_links) do
     link:request_destroy ()
   end
   extra_links = {}
+  pending = {}
+  failures = 0
 end
 
 node_om = ObjectManager {
@@ -49,9 +70,53 @@ local function find_node (name)
   return nil
 end
 
-local last_default_sink = nil
+local function ports_by_channel (node_id, direction)
+  local ports = {}
+  for port in node_om:iterate {
+    type = "port",
+    Constraint { "node.id", "=", tostring (node_id), type = "pw" },
+    Constraint { "port.direction", "=", direction, type = "pw" },
+  } do
+    local ch = port.properties["audio.channel"]
+    if ch then
+      ports[ch] = port["bound-id"]
+    end
+  end
+  return ports
+end
 
-local function reconcile_both_links ()
+-- Whether any link (ours or WirePlumber's) joins these two ports.
+local function link_exists (out_port, in_port)
+  for _ in node_om:iterate {
+    type = "link",
+    Constraint { "link.output.port", "=", tostring (out_port), type = "pw-global" },
+    Constraint { "link.input.port", "=", tostring (in_port), type = "pw-global" },
+  } do
+    return true
+  end
+  return false
+end
+
+local last_default_sink = nil
+local reconcile_both_links
+
+local function schedule_retry ()
+  if retry_scheduled then
+    return
+  end
+  if failures >= MAX_RETRIES then
+    log:warning ("nx809j-alarm-routing: giving up on the speaker links until the output changes")
+    return
+  end
+  retry_scheduled = true
+  Core.timeout_add (RETRY_MS, function ()
+    retry_scheduled = false
+    reconcile_both_links ()
+    return false
+  end)
+end
+
+reconcile_both_links = function ()
   if mode ~= "both" then
     clear_extra_links ()
     return
@@ -78,41 +143,18 @@ local function reconcile_both_links ()
     return
   end
 
-  -- Already have our two extra links?
-  if #extra_links >= 2 then
-    return
-  end
+  local out_ports = ports_by_channel (alarm_id, "out")
+  local in_ports = ports_by_channel (speaker_id, "in")
 
-  clear_extra_links ()
-
-  local out_ports = {}
-  for port in node_om:iterate {
-    type = "port",
-    Constraint { "node.id", "=", tostring (alarm_id), type = "pw" },
-    Constraint { "port.direction", "=", "out", type = "pw" },
-  } do
-    local ch = port.properties["audio.channel"]
-    if ch then
-      out_ports[ch] = port["bound-id"]
-    end
-  end
-
-  local in_ports = {}
-  for port in node_om:iterate {
-    type = "port",
-    Constraint { "node.id", "=", tostring (speaker_id), type = "pw" },
-    Constraint { "port.direction", "=", "in", type = "pw" },
-  } do
-    local ch = port.properties["audio.channel"]
-    if ch then
-      in_ports[ch] = port["bound-id"]
-    end
-  end
-
-  for _, ch in ipairs ({ "FL", "FR" }) do
+  for _, ch in ipairs (CHANNELS) do
     local op = out_ports[ch]
     local ip = in_ports[ch]
-    if op and ip then
+    if op and ip and not pending[ch] and not link_exists (op, ip) then
+      -- Ours is gone (or was never made): drop the old proxy and make it again.
+      if extra_links[ch] then
+        extra_links[ch]:request_destroy ()
+        extra_links[ch] = nil
+      end
       local link = Link ("link-factory", {
         ["link.output.node"] = alarm_id,
         ["link.output.port"] = op,
@@ -121,12 +163,23 @@ local function reconcile_both_links ()
         ["link.passive"] = true,
         ["object.linger"] = false,
       })
+      pending[ch] = true
+      extra_links[ch] = link
       link:activate (Features.ALL, function (l, err)
+        if extra_links[ch] ~= l then
+          return  -- cleared or replaced meanwhile
+        end
+        pending[ch] = nil
         if err then
-          log:warning ("nx809j-alarm-routing: failed to activate speaker link (" .. ch .. "): " .. tostring (err))
+          extra_links[ch] = nil
+          failures = failures + 1
+          log:info ("nx809j-alarm-routing: speaker link (" .. ch .. ") not made yet: "
+              .. tostring (err) .. ", trying again")
+          schedule_retry ()
+        else
+          failures = 0
         end
       end)
-      table.insert (extra_links, link)
     end
   end
 end
@@ -300,6 +353,7 @@ local function on_default_sink_changed (new_sink)
     end_noisy ()
   end
   noisy_pending = false
+  failures = 0
   reconcile_both_links ()
 end
 
