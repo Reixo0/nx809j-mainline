@@ -82,6 +82,8 @@ not that it is known broken.
 - [x] Battery and charging (battmgr), cpufreq up to 4.61 GHz, thermal
   throttling
 - [x] Fan and liquid cooling pump, as thermal cooling devices
+- [x] Case, crystal and camera-flash thermistors as thermal zones (PMIC5 Gen4
+  ADC, patches 0348-0358)
 - [ ] Deep CPU idle while awake: stable for minutes, but disabled (costs more
   than it saves with the menu governor, and was linked to resets)
 - [ ] CX collapse in sleep with Wi-Fi on (the Wi-Fi chip holds its clock)
@@ -286,6 +288,8 @@ shell started as a fork of Denial and was renamed Larks in December 2026.
   mzak, Joonhoe Kim and Xilin Wu.
 - Sleep with Wi-Fi held (patches 0304-0305): the CESTA resource manager
   driver by Maulik Shah (Qualcomm).
+- Thermistors (patches 0348-0354): the PMIC5 Gen4 ADC series (v2) by Jishnu
+  Prakash and Anjelique Melendez (Qualcomm), from the mailing list.
 
 ## License
 
