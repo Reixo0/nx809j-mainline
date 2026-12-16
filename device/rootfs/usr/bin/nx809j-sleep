@@ -219,12 +219,33 @@ def session_users():
 
 def sound_playing():
     for uid in session_users():
-        out = run(["setpriv", f"--reuid={uid}", f"--regid={uid}",
-                   "--clear-groups", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
-                   "pactl", "list", "sinks", "short"])
+        out = user_pactl(uid, "list", "sinks", "short")
         if any(line.split("\t")[-1] == "RUNNING" for line in out.splitlines()):
             return True
     return False
+
+
+def user_pactl(uid, *args):
+    return run(["setpriv", f"--reuid={uid}", f"--regid={uid}",
+                "--clear-groups", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                "pactl", *args])
+
+
+def release_bluetooth_outputs():
+    """Suspends the Bluetooth outputs, so their audio link (the A2DP stream)
+    is closed while the phone is awake to do it cleanly. Outputs close 3 s
+    after the sound stops (50-nx809j-keep-awake.conf, as Android), so this
+    only catches one still open; one left open through sleep could stay
+    silent after the wakeup until Bluetooth was turned off and on again. PipeWire's suspend is one-shot: the output
+    opens again by itself when something plays. Only called with no sound
+    playing."""
+    for uid in session_users():
+        for line in user_pactl(uid, "list", "sinks", "short").splitlines():
+            fields = line.split("\t")
+            if (len(fields) > 1 and fields[1].startswith("bluez_output.")
+                    and fields[-1] != "SUSPENDED"):
+                user_pactl(uid, "suspend-sink", fields[1], "1")
+                log(f"released Bluetooth output {fields[1]}")
 
 
 def flashlight_on():
@@ -1374,6 +1395,7 @@ def suspend(now_wall, wake, kept, ipa=True, watching=False, pwrkey_seen=None):
         if unplugged:
             android_net(True)
         return "screen waking", None
+    release_bluetooth_outputs()
     # Root may suspend through block inhibitors: why_awake checked them
     if subprocess.run(["systemctl", "suspend"]).returncode != 0:
         if unplugged:
