@@ -55,7 +55,8 @@ not that it is known broken.
   playing video
 - [x] GPU: Adreno 840, Mesa freedreno GLES 3.2 and Turnip Vulkan 1.4
 - [x] External display over USB-C: DisplayPort alternate mode with audio
-  (patches 0219-0221, 0226-0228)
+  (patches 0219-0221, 0226-0228); a dock's retimer (LTTPR) is set up again
+  before each link training (patches 0360-0362)
 
 ### Video
 - [x] Hardware video decoding (iris, patches 0261-0295): H.264 and HEVC
@@ -286,6 +287,8 @@ shell started as a fork of Denial and was renamed Larks in December 2026.
   mzak, Joonhoe Kim and Xilin Wu.
 - Sleep with Wi-Fi held (patches 0304-0305): the CESTA resource manager
   driver by Maulik Shah (Qualcomm).
+- DisplayPort (patches 0360-0361): drm/msm fixes by Burke Cates and Yongxing
+  Mou (Qualcomm), from msm-next.
 
 ## License
 
