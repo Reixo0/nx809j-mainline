@@ -233,10 +233,10 @@ def user_pactl(uid, *args):
 
 def release_bluetooth_outputs():
     """Suspends the Bluetooth outputs, so their audio link (the A2DP stream)
-    is closed while the phone is awake to do it cleanly. Outputs stay up for
-    a while after the sound stops (50-nx809j-keep-awake.conf), and one left
-    open through sleep could stay silent after the wakeup until Bluetooth
-    was turned off and on again. PipeWire's suspend is one-shot: the output
+    is closed while the phone is awake to do it cleanly. Outputs close 3 s
+    after the sound stops (50-nx809j-keep-awake.conf, as Android), so this
+    only catches one still open; one left open through sleep could stay
+    silent after the wakeup until Bluetooth was turned off and on again. PipeWire's suspend is one-shot: the output
     opens again by itself when something plays. Only called with no sound
     playing."""
     for uid in session_users():
