@@ -20,8 +20,14 @@ Requires:       linux-nx809j qcom-firmware qrtr rmtfs tqftpserv qbootctl
 Requires:       NetworkManager NetworkManager-wifi e2fsprogs bluez alsa-ucm
 Requires:       python3 python3-evdev python3-xlib geoclue2 libgpiod-utils
 Requires:       iio-sensor-proxy zram-generator pipewire-utils
-# The first-boot firmware import on a Linux-only phone (lpdump, dmsetup)
-Requires:       android-tools device-mapper
+# The first-boot firmware import on a Linux-only phone (lpdump, dmsetup;
+# tar, find in the collector)
+Requires:       android-tools device-mapper tar findutils
+# The shell tools our scripts call. The release image installs no more than
+# these Requires pull in: awk (nx809j-wifi-mac), cmp (nx809j-keep-pstore),
+# iw (the wowlan sleep hook), nft (nx809j-sleep's wake counters), grep and
+# sed (most of them)
+Requires:       gawk diffutils iw nftables grep sed util-linux
 # Builds the voice call profile at first boot on Linux-only phones
 Recommends:     nx809j-voicegen
 Requires(posttrans): systemd
