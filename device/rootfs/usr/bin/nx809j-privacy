@@ -233,9 +233,14 @@ def camera_openers():
                 continue
             if st.st_rdev and st.st_rdev in nodes and (st.st_mode & 0o170000) == 0o020000:
                 try:
-                    found.add(os.path.basename(os.readlink('/proc/%s/exe' % pid)))
+                    exe = os.readlink('/proc/%s/exe' % pid)
                 except OSError:
-                    pass
+                    break
+                # A binary replaced on disk (a package update) reads back as
+                # "<path> (deleted)" until its process restarts.
+                if exe.endswith(' (deleted)'):
+                    exe = exe[:-len(' (deleted)')]
+                found.add(os.path.basename(exe))
                 break
     # PipeWire's own camera monitor keeps nodes open while idle, and
     # braun-loopback holds its webcam devices to write them: braun says when
