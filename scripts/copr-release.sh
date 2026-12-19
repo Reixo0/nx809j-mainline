@@ -19,7 +19,7 @@
 #   REL      work directory (default out/release)
 #   PHONE    ssh target that submits (default alarm@172.16.42.1, the USB link)
 #   SYSROOT  Fedora sysroot for the cross builds
-#            (default ~/denial-build/sysroot-fedora)
+#            (default $LARKS_DEV/sysroot-fedora)
 #   PROJECT  COPR project (default nx809j)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
