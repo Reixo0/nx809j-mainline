@@ -1,3 +1,5 @@
-# NX809J: a modem restart (SSR) does not work with IPA yet and freezes the
-# whole SoC, so leave a crashed modem down until the next reboot.
-ACTION=="add", SUBSYSTEM=="remoteproc", ATTR{name}=="modem", ATTR{recovery}="disabled"
+# NX809J: restart a crashed modem (SSR). This needs the kernel's
+# qcom_q6v5_pas fix that gives the modem's DSM regions back at stop and
+# assigns them again at start (2026-12-19); without it any modem restart
+# resets the whole SoC. No coredump: it only delays the restart.
+ACTION=="add", SUBSYSTEM=="remoteproc", ATTR{name}=="modem", ATTR{coredump}="disabled", ATTR{recovery}="enabled"
