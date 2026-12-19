@@ -1,0 +1,39 @@
+From 8c984a8847f2324c6fd4016dd8b8fcbd8e1f6414 Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 12:10:10 +0100
+Subject: [PATCH] arm64: dts: qcom: kaanapali-nubia-nx809j: fix two cpu6 skin
+ cooling states
+
+On the phone cpu6's cooling table, counted from the top with its two
+boost steps, has 1977600 kHz at state 18 and 1632000 kHz at state 21.
+The 51 and 53 C skin trips asked for states 17 and 20, which are
+2112000 and 1747200 kHz, one step less throttling than the comments
+and stock thermal-engine say.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+index 87b81b3de924..407b3f4f5fdc 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+@@ -2733,12 +2733,12 @@ map-cpu4 {
+ 			map-cpu5 {
+ 				/* 1670400 + 1977600 kHz */
+ 				trip = <&skin_cpu5>;
+-				cooling-device = <&cpu0 16 16>, <&cpu6 17 17>;
++				cooling-device = <&cpu0 16 16>, <&cpu6 18 18>;
+ 			};
+ 			map-cpu6 {
+ 				/* 1440000 + 1632000 kHz */
+ 				trip = <&skin_cpu6>;
+-				cooling-device = <&cpu0 18 18>, <&cpu6 20 20>;
++				cooling-device = <&cpu0 18 18>, <&cpu6 21 21>;
+ 			};
+ 			map-gpu1 {
+ 				/* 826 MHz */
+-- 
+2.56.1
+

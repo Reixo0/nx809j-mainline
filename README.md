@@ -82,7 +82,7 @@ not that it is known broken.
 - [x] Battery and charging (battmgr), cpufreq up to 4.61 GHz, thermal
   throttling
 - [x] Fan and liquid cooling pump, as thermal cooling devices; CPU, GPU and
-  fan follow the case temperature with stock Android's steps (patch 0359)
+  fan follow the case temperature with stock Android's steps (patches 0359, 0363)
 - [x] Case, crystal and camera-flash thermistors as thermal zones (PMIC5 Gen4
   ADC, patches 0348-0358)
 - [ ] Deep CPU idle while awake: stable for minutes, but disabled (costs more
