@@ -1,0 +1,55 @@
+From 1e926ca2f52eb3f45487e65dacd6c5690db1b28c Mon Sep 17 00:00:00 2001
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:18:45 +0100
+Subject: [PATCH] arm64: dts: qcom: kaanapali-nubia-nx809j: GPU case trips at
+ stock's temperatures
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Stock /vendor/etc/thermal-engine.conf ([SKIN_GPU_MONITOR], read on the
+phone on 2026-12-19) throttles the GPU on the case thermistor at 52, 56,
+60 and 64 °C, clearing 2 °C lower, to 826, 646, 578 and 382 MHz. The
+cooling states already matched those frequencies, but the trips sat at
+40, 42, 44 and 48 °C, so the GPU slowed down 12 to 16 °C sooner than on
+Android.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+index 407b3f4f5fdc..1728985d2a0f 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-nubia-nx809j.dts
+@@ -2662,22 +2662,22 @@ skin_cpu6: cpu6 {
+ 				type = "passive";
+ 			};
+ 			skin_gpu1: gpu1 {
+-				temperature = <40000>;
++				temperature = <52000>;
+ 				hysteresis = <2000>;
+ 				type = "passive";
+ 			};
+ 			skin_gpu2: gpu2 {
+-				temperature = <42000>;
++				temperature = <56000>;
+ 				hysteresis = <2000>;
+ 				type = "passive";
+ 			};
+ 			skin_gpu3: gpu3 {
+-				temperature = <44000>;
++				temperature = <60000>;
+ 				hysteresis = <2000>;
+ 				type = "passive";
+ 			};
+ 			skin_gpu4: gpu4 {
+-				temperature = <48000>;
++				temperature = <64000>;
+ 				hysteresis = <2000>;
+ 				type = "passive";
+ 			};
+-- 
+2.56.1
+
