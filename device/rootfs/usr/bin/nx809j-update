@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Update Fedora + NX809J COPR packages and LarksDroid in one command.
+# Usage: sudo nx809j-update [--check] [--force]
+set -euo pipefail
+
+[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+
+if [[ ${1:-} == "--check" ]]; then
+  dnf check-upgrade --refresh || true
+  nx809j-larksdroid-update --check
+  exit 0
+fi
+
+dnf upgrade --refresh -y
+nx809j-larksdroid-update "$@"

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Update LarksDroid from the latest GitHub Release of Reixo0/larks-droid.
+# Usage: sudo nx809j-larksdroid-update [--check] [--force] [--tag TAG]
+set -euo pipefail
+
+REPO=${LARKSDROID_REPO:-Reixo0/larks-droid}
+CHECK_ONLY=0
+FORCE=0
+TAG=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check) CHECK_ONLY=1; shift ;;
+    --force) FORCE=1; shift ;;
+    --tag)   TAG=${2:?--tag requires a value}; shift 2 ;;
+    -h|--help)
+      echo "Usage: sudo $0 [--check] [--force] [--tag TAG]"
+      exit 0
+      ;;
+    *) echo "nx809j-larksdroid-update: unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+[[ $EUID -eq 0 ]] || exec sudo --preserve-env=LARKSDROID_REPO "$0" "$@"
+
+TARGET_USER=${SUDO_USER:-}
+if [[ -z $TARGET_USER || $TARGET_USER == root ]]; then
+  TARGET_USER=$(getent passwd 1000 | cut -d: -f1 || true)
+fi
+[[ -n $TARGET_USER ]] || { echo "nx809j-larksdroid-update: could not determine target user" >&2; exit 1; }
+TARGET_UID=$(id -u "$TARGET_USER")
+
+user_systemctl() {
+  local runtime="/run/user/$TARGET_UID"
+  if [[ -S "$runtime/bus" ]]; then
+    sudo -u "$TARGET_USER" \
+      XDG_RUNTIME_DIR="$runtime" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+      systemctl --user "$@"
+  fi
+}
+
+API_URL="https://api.github.com/repos/$REPO/releases/latest"
+[[ -z $TAG ]] || API_URL="https://api.github.com/repos/$REPO/releases/tags/$TAG"
+
+echo "Checking $REPO for LarksDroid updates..."
+META=$(curl -fsSL -H "Accept: application/vnd.github+json" "$API_URL")
+
+read -r REL_TAG TAR_NAME TAR_URL SHA_NAME SHA_URL < <(
+  python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+tag = d.get("tag_name", "")
+tar_name = tar_url = sha_name = sha_url = ""
+for a in d.get("assets", []):
+    n = a.get("name", "")
+    u = a.get("browser_download_url", "")
+    if n.endswith(".tar.zst"):
+        tar_name, tar_url = n, u
+    elif n.endswith(".tar.zst.sha256"):
+        sha_name, sha_url = n, u
+if not tag or not tar_url or not sha_url:
+    sys.exit("release is missing .tar.zst or .tar.zst.sha256 asset")
+print(tag, tar_name, tar_url, sha_name, sha_url)
+' <<< "$META"
+)
+
+TAG_FILE=/var/lib/larksdroid/release-tag
+CURRENT_TAG=""
+[[ -f $TAG_FILE ]] && CURRENT_TAG=$(<"$TAG_FILE")
+
+if [[ $FORCE -eq 0 && $CURRENT_TAG == "$REL_TAG" ]]; then
+  echo "LarksDroid is already up to date ($REL_TAG)."
+  exit 0
+fi
+
+echo "Available release: $REL_TAG (installed: ${CURRENT_TAG:-unknown})"
+if [[ $CHECK_ONLY -eq 1 ]]; then
+  exit 0
+fi
+
+# Require at least 3 GiB free in /var/lib/larksdroid for download + unpack
+mkdir -p /var/lib/larksdroid/stage
+AVAIL_KB=$(df -Pk /var/lib/larksdroid | awk 'NR==2 {print $4}')
+if (( AVAIL_KB < 3 * 1024 * 1024 )); then
+  echo "nx809j-larksdroid-update: need at least 3 GiB free in /var/lib/larksdroid" >&2
+  exit 1
+fi
+
+DL_DIR=/var/lib/larksdroid/stage/download
+STAGE_DIR=/var/lib/larksdroid/stage/current
+cleanup() { rm -rf "$DL_DIR" "$STAGE_DIR"; }
+trap cleanup EXIT
+
+rm -rf "$DL_DIR" "$STAGE_DIR"
+mkdir -p "$DL_DIR" "$STAGE_DIR"
+
+echo "Downloading $SHA_NAME and $TAR_NAME..."
+curl -fL --progress-bar -o "$DL_DIR/$SHA_NAME" "$SHA_URL"
+curl -fL --progress-bar -o "$DL_DIR/$TAR_NAME" "$TAR_URL"
+
+echo "Verifying SHA-256 checksum..."
+(cd "$DL_DIR" && sha256sum -c "$SHA_NAME")
+
+echo "Extracting bundle..."
+tar --zstd -xf "$DL_DIR/$TAR_NAME" -C "$STAGE_DIR"
+rm -rf "$DL_DIR"
+
+echo "Verifying LarksDroid bundle..."
+"$STAGE_DIR/usr/bin/larksdroid-update" verify "$STAGE_DIR"
+
+echo "Stopping LarksDroid..."
+user_systemctl stop larksdroid-applications.service larksdroid.service || true
+systemctl stop larksdroidd.service || true
+
+echo "Applying LarksDroid $REL_TAG..."
+"$STAGE_DIR/usr/bin/larksdroid-update" apply "$STAGE_DIR" --uid "$TARGET_UID" --no-start
+
+systemctl enable larksdroidd.service
+TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+sudo -u "$TARGET_USER" mkdir -p "$TARGET_HOME/.config/systemd/user/graphical-session.target.wants"
+sudo -u "$TARGET_USER" ln -sf /usr/lib/systemd/user/larksdroid.service \
+  "$TARGET_HOME/.config/systemd/user/graphical-session.target.wants/larksdroid.service"
+user_systemctl daemon-reload || true
+
+echo "Starting LarksDroid..."
+systemctl start larksdroidd.service
+user_systemctl start larksdroid.service || true
+
+printf '%s\n' "$REL_TAG" > "$TAG_FILE"
+sync
+echo "LarksDroid updated to $REL_TAG."

@@ -3,10 +3,10 @@
 # committed and pushed sources only: never the working trees, which carry
 # debug edits (the kernel tree) and unfinished work (the forks).
 #
-#   1. checks that this repo's HEAD, the kernel's nx809j branch and the forks'
+#   1. checks that this repo's HEAD, the kernel's branch and the forks'
 #      main are pushed, and stops if not;
 #   2. builds from clean worktrees under $REL: this repo at HEAD, the kernel
-#      at nx809j, Larks, LarksPhone, larks-apps and larks-gpui at their
+#      at $KERNEL_BRANCH, Larks, LarksPhone, larks-apps and larks-gpui at their
 #      pushed main;
 #   3. packs the RPM tree (scripts/fedora-pkgs.sh) and copies it with fedora/
 #      to the phone, which makes the source RPMs and submits them
@@ -21,6 +21,8 @@
 #   SYSROOT  Fedora sysroot for the cross builds
 #            (default $LARKS_DEV/sysroot-fedora)
 #   PROJECT  COPR project (default nx809j)
+#   KERNEL_DIR     kernel git checkout (default $ROOT/linux-next1215)
+#   KERNEL_BRANCH  kernel branch (default nx809j-next1215)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEV=$(realpath "${LARKS_DEV:-$HOME/larks-build}")  # checkouts of larks, larks-phone, larks-apps, larks-gpui
@@ -28,6 +30,8 @@ REL=$(realpath -m "${REL:-$ROOT/out/release}")
 PHONE=${PHONE:-alarm@172.16.42.1}
 SYSROOT=$(realpath "${SYSROOT:-$DEV/sysroot-fedora}")
 PROJECT=${PROJECT:-nx809j}
+KERNEL_DIR=$(realpath "${KERNEL_DIR:-$ROOT/linux-next1215}")
+KERNEL_BRANCH=${KERNEL_BRANCH:-nx809j-next1215}
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=8
   -o UserKnownHostsFile="$HOME/.ssh/known_hosts.nx809j-arch" -o HostKeyAlias=172.16.42.1)
 
@@ -55,12 +59,12 @@ worktree() {
 
 build() {
   pushed "$ROOT" HEAD origin/master
-  pushed "$ROOT/linux" nx809j github/nx809j
+  pushed "$KERNEL_DIR" "$KERNEL_BRANCH" "github/$KERNEL_BRANCH"
   for f in larks larks-phone larks-apps larks-gpui; do pushed "$DEV/$f" reixo/main reixo/main; done
 
   mkdir -p "$REL"
   worktree "$ROOT" "$REL/repo" HEAD
-  worktree "$ROOT/linux" "$REL/repo/linux" nx809j
+  worktree "$KERNEL_DIR" "$REL/repo/linux" "$KERNEL_BRANCH"
   # Third-party downloads (busybox, topology library): not in git
   ln -sfn "$ROOT/tools" "$REL/repo/tools"
   # larks-gpui: the touch fork of gpui the apps build against
@@ -72,6 +76,8 @@ build() {
     "$(for f in larks larks-phone larks-apps larks-gpui; do
          printf '%s %s ' "$f" "$(git -C "$REL/larks-build/$f" rev-parse --short HEAD)"; done)"
 
+  # Refresh .config in case the kernel branch or configs/nx809j.config changed
+  rm -f "$REL/repo/out/kernel/.config"
   "$REL/repo/scripts/build.sh" all
   SYSROOT=$SYSROOT LARKS_BUILD=$REL/larks-build STAGE=$REL/larks-build/stage-fedora \
     "$REL/repo/scripts/build-larks.sh"
