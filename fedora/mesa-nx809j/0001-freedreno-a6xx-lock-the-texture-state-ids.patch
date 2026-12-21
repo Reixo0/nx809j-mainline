@@ -1,0 +1,67 @@
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+@@ -248,6 +248,28 @@
+    return idx;
+ }
+ 
++/* Sampler views and states are created on the frontend thread, but the last
++ * reference to a view can go away on the driver thread, so the ids need a
++ * lock: without one two views can end up with the same id, and with it each
++ * other's cached texture state.
++ */
++static uint16_t
++tex_id_alloc(struct fd_context *ctx)
++{
++   fd_screen_lock(ctx->screen);
++   unsigned id = util_idalloc_alloc(&fd6_context(ctx)->tex_ids);
++   fd_screen_unlock(ctx->screen);
++   return id;
++}
++
++static void
++tex_id_free(struct fd_context *ctx, uint16_t id)
++{
++   fd_screen_lock(ctx->screen);
++   util_idalloc_free(&fd6_context(ctx)->tex_ids, id);
++   fd_screen_unlock(ctx->screen);
++}
++
+ template <chip CHIP>
+ static void *
+ fd6_sampler_state_create(struct pipe_context *pctx,
+@@ -262,7 +284,7 @@
+       return NULL;
+ 
+    so->base = *cso;
+-   so->seqno = util_idalloc_alloc(&fd6_context(ctx)->tex_ids);
++   so->seqno = tex_id_alloc(ctx);
+ 
+    if (cso->min_mip_filter == PIPE_TEX_MIPFILTER_LINEAR)
+       miplinear = true;
+@@ -408,7 +430,7 @@
+ 
+    fd_screen_unlock(ctx->screen);
+ 
+-   util_idalloc_free(&fd6_ctx->tex_ids, samp->seqno);
++   tex_id_free(ctx, samp->seqno);
+ 
+    free(hwcso);
+ }
+@@ -424,7 +446,7 @@
+       return NULL;
+ 
+    so->base = *cso;
+-   so->seqno = util_idalloc_alloc(&fd6_ctx->tex_ids);
++   so->seqno = tex_id_alloc(fd_context(pctx));
+    pipe_reference(NULL, &prsc->reference);
+    so->base.texture = prsc;
+    so->base.reference.count = 1;
+@@ -606,7 +628,7 @@
+ 
+    pipe_resource_reference(&view->base.texture, NULL);
+ 
+-   util_idalloc_free(&fd6_context(ctx)->tex_ids, view->seqno);
++   tex_id_free(ctx, view->seqno);
+ 
+    free(view);
+ }

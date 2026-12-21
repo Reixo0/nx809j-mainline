@@ -14,6 +14,7 @@
 # Clones into $LARKS_BUILD what isn't there; the first run builds the Flutter
 # engine twice (about an hour on 20 cores, 30 GB in ~/.cache/larks).
 set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(realpath "${LARKS_BUILD:-$HOME/larks-build}")
 S=$(realpath "${SYSROOT:-$W/sysroot}")
 [[ -d $S/usr/lib/pkgconfig || -d $S/usr/lib64/pkgconfig ]] || { echo "no sysroot in $S" >&2; exit 1; }
@@ -128,6 +129,7 @@ install -m755 "$D/larks-app" "$n/settings/larks-settings"
 bundle "$OUT/polkit-assembly" "$n/polkit"
 install -m755 "$D/larks-app" "$n/polkit/larks-app"
 git -C "$W/larks" rev-parse HEAD > "$n/source-commit"
+LARKS_BUILD=$W SYSROOT=$S JOBS=$JOBS "$HERE/build-mesa.sh" "$n/mesa"
 install -Dm644 "$W/larks/compositor/text-prediction/data/es.dkl" "$n/keyboard/languages/es.dkl"
 mkdir -p "$n/portal"
 install -m644 "$W/larks/packaging/larks-polkit-agent.service" "$n/portal/"

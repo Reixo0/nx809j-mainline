@@ -20,8 +20,8 @@ D=${2:-}
 # Larks (as fedora/rpm/larks-nx809j.spec)
 s=$ST/larks
 install -d "$D/usr/lib/larks" "$D/usr/bin"
-rm -rf "$D/usr/lib/larks/"{native,shell,settings,polkit}
-cp_tree "$s"/{native,shell,settings,polkit,source-commit} "$D/usr/lib/larks/"
+rm -rf "$D/usr/lib/larks/"{native,shell,settings,polkit,mesa}
+cp_tree "$s"/{native,shell,settings,polkit,mesa,source-commit} "$D/usr/lib/larks/"
 ln -sfn ../lib/larks/settings/larks-settings "$D/usr/bin/larks-settings"
 for b in larksctl larks-portal larks-polkit-agent; do
   ln -sfn "../lib/larks/native/$b" "$D/usr/bin/$b"

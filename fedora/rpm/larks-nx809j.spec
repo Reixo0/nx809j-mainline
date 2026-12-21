@@ -45,7 +45,7 @@ Larks, a Wayland compositor and mobile shell, set up for the Nubia RedMagic
 %install
 d=%{buildroot}
 install -d $d/usr/lib/larks $d/usr/bin
-cp -dR --preserve=mode,timestamps native shell settings polkit source-commit $d/usr/lib/larks/
+cp -dR --preserve=mode,timestamps native shell settings polkit mesa source-commit $d/usr/lib/larks/
 ln -s ../lib/larks/settings/larks-settings $d/usr/bin/larks-settings
 for b in larksctl larks-portal larks-polkit-agent; do
   ln -s ../lib/larks/native/$b $d/usr/bin/$b
