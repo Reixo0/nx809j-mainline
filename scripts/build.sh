@@ -6,6 +6,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 KSRC=$ROOT/linux
 OUT=$ROOT/out/kernel
 DTB=qcom/kaanapali-nubia-nx809j.dtb
+# The kernel's version string is public: not this PC's user and host name
+export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-larks} KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-nx809j}
 MAKE=(make -C "$KSRC" O="$OUT" ARCH=arm64 LLVM=1 -j"$(nproc)")
 
 config() {
