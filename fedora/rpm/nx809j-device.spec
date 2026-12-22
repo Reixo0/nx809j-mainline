@@ -26,8 +26,8 @@ Requires:       android-tools device-mapper tar findutils
 # The shell tools our scripts call. The release image installs no more than
 # these Requires pull in: awk (nx809j-wifi-mac), cmp (nx809j-keep-pstore),
 # iw (the wowlan sleep hook), nft (nx809j-sleep's wake counters), grep and
-# sed (most of them)
-Requires:       gawk diffutils iw nftables grep sed util-linux curl zstd
+# sed (most of them), unzip (LarksDroid checks its bundle with it)
+Requires:       gawk diffutils iw nftables grep sed util-linux curl zstd unzip
 # Builds the voice call profile at first boot on Linux-only phones
 Recommends:     nx809j-voicegen
 Requires(posttrans): systemd

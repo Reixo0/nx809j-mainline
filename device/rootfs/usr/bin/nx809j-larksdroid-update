@@ -116,6 +116,26 @@ systemctl stop larksdroidd.service || true
 echo "Applying LarksDroid $REL_TAG..."
 "$STAGE_DIR/usr/bin/larksdroid-update" apply "$STAGE_DIR" --uid "$TARGET_UID" --no-start
 
+# The bundle's configuration names the Google apps add-on, which is never
+# published; Android refuses to start while it is named but not installed.
+CELL=/etc/larksdroid/cell.json
+if [[ ! -e /usr/lib/larksdroid/addons/gapps/manifest.json ]]; then
+  python3 - "$CELL" <<'PY'
+import json, os, sys
+path = sys.argv[1]
+with open(path) as f:
+    cell = json.load(f)
+if cell.pop("gapps_dir", None) is not None:
+    with open(path + ".new", "w") as f:
+        json.dump(cell, f, indent=2)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+PY
+fi
+
 systemctl enable larksdroidd.service
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 sudo -u "$TARGET_USER" mkdir -p "$TARGET_HOME/.config/systemd/user/graphical-session.target.wants"
