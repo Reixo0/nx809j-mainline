@@ -10,6 +10,8 @@ set -eu
 [ "$(id -u)" = 0 ] || exec sudo -n "$0" "$@"
 B=/boot/nx809j
 L=/boot/loader/entries
+# The default entry: the kernel package's, or the first images'
+E=$L/nx809j.conf; [ -e "$E" ] || E=$L/nx809j-fedora.conf
 R=$(uname -r)
 if grep -qw nx809j.modules=good /proc/cmdline; then
 	echo "running the known-good kernel already; nothing to keep" >&2
@@ -34,7 +36,7 @@ sed -e 's/^title .*/title   Fedora (known good)/' \
     -e 's|/nx809j/Image|/nx809j/good/Image|' \
     -e 's|/nx809j/kaanapali-nubia-nx809j.dtb|/nx809j/good/kaanapali-nubia-nx809j.dtb|' \
     -e '/^options/s/$/ nx809j.modules=good/' \
-    "$L/nx809j-fedora.conf" > "$L/nx809j-good.conf.new"
+    "$E" > "$L/nx809j-good.conf.new"
 mv "$L/nx809j-good.conf.new" "$L/nx809j-good.conf"
 sync
 echo "kept $(uname -v | cut -d' ' -f1) as the known-good kernel ($L/nx809j-good.conf)"
