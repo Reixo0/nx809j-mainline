@@ -79,6 +79,8 @@ build() {
   # Refresh .config in case the kernel branch or configs/nx809j.config changed
   rm -f "$REL/repo/out/kernel/.config"
   "$REL/repo/scripts/build.sh" all
+  # Mesa's source is a download, kept outside the clean worktrees
+  MESA_TARBALL=${MESA_TARBALL:-$DEV/work/mesa-26.2.8-dl/mesa-26.2.8.tar.xz} \
   SYSROOT=$SYSROOT LARKS_BUILD=$REL/larks-build STAGE=$REL/larks-build/stage-fedora \
     "$REL/repo/scripts/build-larks.sh"
   LARKS_BUILD=$REL/larks-build STAGE=$REL/larks-build/stage-fedora \

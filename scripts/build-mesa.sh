@@ -10,6 +10,9 @@
 #   Flutter engine's checkout
 # Needs clang, lld, llvm, meson, ninja, wayland-scanner, python mako and yaml.
 set -euo pipefail
+# build-larks.sh points pkg-config at the sysroot; this PC's own tools
+# (wayland-scanner) must not come from there
+unset PKG_CONFIG_ALLOW_CROSS PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_LIBDIR PKG_CONFIG_PATH
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(realpath "${LARKS_BUILD:-$HOME/larks-build}")
 S=$(realpath "${SYSROOT:-$W/sysroot-fedora}")
