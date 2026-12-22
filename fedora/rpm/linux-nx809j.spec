@@ -20,7 +20,7 @@
 
 Name:           linux-nx809j
 Version:        0
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Mainline Linux for the Nubia RedMagic 11 Pro (NX809J)
 License:        GPL-2.0-only
 URL:            https://github.com/Reixo0/linux
