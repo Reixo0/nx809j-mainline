@@ -187,6 +187,11 @@ for u in calls/packaging/calls-ringer messages/packaging/messages-notifier; do
 done
 install -m644 "$W/larks-apps/LICENSE.md" "$W/larks-apps/libraries/larks-look-gpui/LICENSE-material-symbols" \
   "$n/usr/share/licenses/larks-apps-nx809j/"
+# ringtones, notification sounds, the system's and the dial pad's (AOSP's, Apache-2.0)
+for d in ringtones notifications ui keys; do
+  install -Dm644 -t "$n/usr/share/larks/sounds/$d" "$W/larks-apps/sounds/$d"/*
+done
+install -m644 "$W/larks-apps/sounds/LICENSE-aosp" "$n/usr/share/licenses/larks-apps-nx809j/"
 
 if find "$ST" -type f -perm /111 ! -name '*.toml' -exec file {} + | grep ELF | grep -v 'ARM aarch64'; then
   echo "not everything is aarch64" >&2; exit 1
