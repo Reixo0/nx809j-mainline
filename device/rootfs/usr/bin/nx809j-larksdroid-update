@@ -7,6 +7,8 @@ REPO=${LARKSDROID_REPO:-Reixo0/larks-droid}
 CHECK_ONLY=0
 FORCE=0
 TAG=""
+# The loop below consumes them, and sudo needs them again
+ARGS=("$@")
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,7 +23,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ $EUID -eq 0 ]] || exec sudo --preserve-env=LARKSDROID_REPO "$0" "$@"
+[[ $EUID -eq 0 ]] || exec sudo --preserve-env=LARKSDROID_REPO "$0" "${ARGS[@]}"
 
 TARGET_USER=${SUDO_USER:-}
 if [[ -z $TARGET_USER || $TARGET_USER == root ]]; then
