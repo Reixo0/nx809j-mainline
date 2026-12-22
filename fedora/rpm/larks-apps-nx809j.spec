@@ -10,7 +10,7 @@ Name:           larks-apps-nx809j
 Version:        0
 Release:        1%{?dist}
 Summary:        Larks's Camera, Sensors, Phone Settings, Calls, Messages and Markup apps
-License:        LicenseRef-Sustainable-Use-1.0 AND CC-BY-SA-4.0
+License:        LicenseRef-Sustainable-Use-1.0 AND Apache-2.0
 URL:            https://github.com/Reixo0/larks-apps
 ExclusiveArch:  aarch64
 AutoReqProv:    no
