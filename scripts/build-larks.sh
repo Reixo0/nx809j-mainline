@@ -185,7 +185,8 @@ mkdir -p "$n/usr/lib/systemd/user"
 for u in calls/packaging/calls-ringer messages/packaging/messages-notifier; do
   sed 's|^ExecStart=.*/|ExecStart=/usr/bin/|' "$W/larks-apps/apps/$u.service" > "$n/usr/lib/systemd/user/${u##*/}.service"
 done
-install -m644 "$W/larks-apps/LICENSE.md" "$n/usr/share/licenses/larks-apps-nx809j/"
+install -m644 "$W/larks-apps/LICENSE.md" "$W/larks-apps/libraries/larks-look-gpui/LICENSE-material-symbols" \
+  "$n/usr/share/licenses/larks-apps-nx809j/"
 
 if find "$ST" -type f -perm /111 ! -name '*.toml' -exec file {} + | grep ELF | grep -v 'ARM aarch64'; then
   echo "not everything is aarch64" >&2; exit 1
