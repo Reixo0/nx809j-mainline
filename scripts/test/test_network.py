@@ -48,34 +48,65 @@ class Network(unittest.TestCase):
 
     def watched(self, dumps, limit=10):
         """Seconds until the hotspot is switched off, None if it never is."""
-        clock, ran, dumps = [0.0], [], iter(dumps)
+        clock, dumps = [0.0], iter(dumps)
 
-        def run(*args):
-            ran.append(args)
-            text = next(dumps) if args[0] == "iw" else ""
-            return mock.Mock(returncode=text is None, stdout=text or "")
-
-        def device():
-            return "wlan0" if clock[0] < 100 else None
+        def radio(command):
+            return next(dumps)
 
         def sleep(seconds):
             clock[0] += seconds
 
-        with mock.patch.multiple(net, run=run, hotspot_device=device,
+        with mock.patch.multiple(net, radio=radio, write=lambda *_: None,
+                                 broadcasting=lambda: clock[0] < 100,
                                  load=lambda: dict(net.DEFAULTS, hotspotIdle=limit)), \
                 mock.patch.object(net.time, "sleep", sleep), \
                 mock.patch.object(net.time, "monotonic", lambda: clock[0] + 50):
             net.watch_hotspot()
-        off = ("nmcli", "connection", "down", net.HOTSPOT) in ran
-        return clock[0] if off else None
+        return clock[0] if clock[0] < 100 else None
 
     def test_idle_hotspot(self):
-        some = "Station 00:11:22:33:44:55 (on wlan0)\n"
+        some = "00:11:22:33:44:55\n"
         self.assertEqual(self.watched([""] * 30), 10)
         self.assertEqual(self.watched(["", some] + [""] * 30), 20)
         self.assertIsNone(self.watched([some] * 30))
         self.assertIsNone(self.watched([None] * 30))
         self.assertIsNone(self.watched([""] * 30, limit=0))
+
+    def test_hotspot_file(self):
+        config = {"ssid": 'Ñ "x"', "hidden": True, "key": "sae", "password": 'a"b\\c d#1'}
+        text = net.supplicant(config, 2437)
+        self.assertIn("ssid=" + 'Ñ "x"'.encode().hex(), text)
+        self.assertIn('psk="a"b\\c d#1"\n', text)
+        self.assertIn("key_mgmt=SAE\n ieee80211w=2", text)
+        self.assertIn("ignore_broadcast_ssid=1", text)
+        text = net.supplicant({**config, "key": "wpa-psk", "hidden": False}, 2437)
+        self.assertIn("key_mgmt=WPA-PSK\n ieee80211w=0", text)
+        self.assertNotIn("ignore_broadcast", text)
+        text = net.supplicant({**config, "key": "", "password": ""}, 2437)
+        self.assertIn("key_mgmt=NONE", text)
+        self.assertNotIn("psk", text)
+        for bad in ({"password": "short"}, {"password": "12345678\n}"}, {"ssid": ""},
+                    {"ssid": "ñ" * 17}):
+            with self.assertRaises(net.Failed):
+                net.supplicant({**config, **bad}, 2437)
+
+    def test_hotspot_channel_and_address(self):
+        self.assertEqual(net.frequency_beside("Not connected."), 2437)
+        self.assertEqual(net.frequency_beside("\tfreq: 5200.0\n"), 2437)
+        self.assertEqual(net.frequency_beside("\tfreq: 2412.0\n"), 2412)
+        # Channel 13: the radio may not start there.
+        self.assertEqual(net.frequency_beside("\tfreq: 2472.0\n"), 2437)
+        for station in ("dc:00:11:22:33:44\n", "de:00:11:22:33:44", "02:00:11:22:33:44"):
+            own = net.radio_address(station)
+            self.assertNotEqual(own, station.strip())
+            self.assertEqual(int(own[:2], 16) & 3, 2)
+
+    def test_hotspot_clients(self):
+        dump = "AA:bb:cc:00:00:01\naa:bb:cc:00:00:02\n"
+        leases = "1 aa:bb:cc:00:00:01 10.42.0.9 laptop *\n1 aa:bb:cc:00:00:09 10.42.0.8 gone *\nbroken\n"
+        self.assertEqual(net.clients(dump, leases), [
+            {"mac": "aa:bb:cc:00:00:01", "ip": "10.42.0.9", "name": "laptop"},
+            {"mac": "aa:bb:cc:00:00:02", "ip": "", "name": ""}])
 
 
 if __name__ == "__main__":

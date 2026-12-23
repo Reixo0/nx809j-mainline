@@ -1,4 +1,4 @@
 #!/bin/sh
-# Private DNS follows the networks and VPNs; an idle hotspot switches off.
+# Private DNS follows the networks and VPNs.
 [ -e /etc/nx809j-network.json ] || exit 0
 exec /usr/libexec/nx809j-network event "$1" "$2"

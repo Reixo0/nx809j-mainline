@@ -1,14 +1,21 @@
 #!/usr/bin/python3 -I
-"""Private DNS and the hotspot's idle switch-off, for Phone Settings.
+"""Private DNS and the Wi-Fi hotspot, for Phone Settings and the shell.
 
   nx809j-network dns off|auto|host NAME   Android's Private DNS modes
   nx809j-network dns-vpn on|off           "Disable for VPN"
   nx809j-network hotspot-idle SECONDS     0 never switches it off
+  nx809j-network hotspot on|off           with Wi-Fi kept as it is
   nx809j-network event IFACE ACTION       from NetworkManager's dispatcher
-  nx809j-network watch-hotspot            switches an idle hotspot off
+  nx809j-network hotspot-run|hotspot-clean   the hotspot's own service
 
-Settings starts the first three through sudo. What was chosen is in STATE,
+Settings starts the first four through sudo. What was chosen is in STATE,
 which everyone may read; systemd-resolved gets it as a drop-in.
+
+The hotspot has an interface of its own beside wlan0, so Wi-Fi stays joined.
+NetworkManager would bring that up as a second client first, which the chip
+refuses, so a wpa_supplicant of its own runs the radio. NetworkManager keeps
+the "Hotspot" profile (name, password) and shares the connection over a
+bridge: addresses, names and NAT.
 """
 
 import fcntl
@@ -28,7 +35,13 @@ STATE = "/etc/nx809j-network.json"
 DROPIN = "/etc/systemd/resolved.conf.d/90-nx809j-private-dns.conf"
 LOCK = "/run/nx809j-network.lock"
 HOTSPOT = "Hotspot"
-IDLE_UNIT = "nx809j-hotspot-idle"
+UNIT = "nx809j-hotspot"
+RUN = "/run/nx809j-hotspot"
+STATION = "wlan0"
+RADIO = "ap0"
+BRIDGE = "hotspot0"
+SHARING = "Hotspot sharing"
+LEASES = f"/var/lib/NetworkManager/dnsmasq-{BRIDGE}.leases"
 # Asked last for a provider's address, when no network's own server answers
 PUBLIC = ["1.1.1.1", "9.9.9.9"]
 DEFAULTS = {"mode": "off", "host": "", "addresses": [], "vpnOff": False,
@@ -237,48 +250,224 @@ def refresh():
 
 # --- The hotspot ---
 
-def hotspot_device():
-    out = run("nmcli", "-t", "-f", "NAME,DEVICE,STATE", "connection", "show", "--active").stdout
-    for line in out.splitlines():
-        parts = line.rsplit(":", 2)
-        if len(parts) == 3 and parts[0] == HOTSPOT and parts[2] == "activated":
-            return parts[1]
-    return None
+def hotspot_on():
+    return run("systemctl", "is-active", "--quiet", UNIT).returncode == 0
+
+
+def profile():
+    """Settings' profile; the password never leaves this process and RUN."""
+    def read(name):
+        got = run("nmcli", "-s", "-e", "no", "-g", name, "connection", "show", HOTSPOT)
+        if got.returncode:
+            raise Failed("Set the hotspot up in Settings first")
+        return got.stdout.rstrip("\n")
+    return {
+        "ssid": read("802-11-wireless.ssid"),
+        "hidden": read("802-11-wireless.hidden") == "yes",
+        "key": read("802-11-wireless-security.key-mgmt"),
+        "password": read("802-11-wireless-security.psk"),
+    }
+
+
+def supplicant(config, frequency):
+    """wpa_supplicant's file for an access point."""
+    ssid, password = config["ssid"].encode(), config["password"]
+    if not 1 <= len(ssid) <= 32:
+        raise Failed("The hotspot's name is not valid")
+    lines = [f"ssid={ssid.hex()}", "mode=2", f"frequency={frequency}"]
+    if config["hidden"]:
+        lines.append("ignore_broadcast_ssid=1")
+    if config["key"]:
+        # It is quoted in the file as it is, up to the line's last quote.
+        if not re.fullmatch(r"[ -~]{8,63}", password):
+            raise Failed("The hotspot's password is not valid")
+        wpa3 = config["key"] == "sae"
+        lines += [f"key_mgmt={'SAE' if wpa3 else 'WPA-PSK'}",
+                  f"ieee80211w={2 if wpa3 else 0}",
+                  "proto=RSN", "pairwise=CCMP", "group=CCMP", f'psk="{password}"']
+    else:
+        lines.append("key_mgmt=NONE")
+    # ap_scan=2: start at once; it cannot scan while wlan0 is joined.
+    return f"ctrl_interface={RUN}/ctrl\np2p_disabled=1\nap_scan=2\nnetwork={{\n " + "\n ".join(lines) + "\n}\n"
+
+
+def frequency_beside(link):
+    """2.4 GHz only: elsewhere the radio may not start by itself. On Wi-Fi's
+    own channel when that is there too, so the radio need not switch."""
+    match = re.search(r"^\s*freq: (\d+)", link, re.M)
+    joined = int(match[1]) if match else 0
+    return joined if joined in range(2412, 2463, 5) else 2437
+
+
+def radio_address(station):
+    """Its own address: the kernel refuses a second interface with the same."""
+    first, rest = station.strip().split(":", 1)
+    return f"{(int(first, 16) | 2) ^ 4:02x}:{rest}"
+
+
+def radio(command):
+    """Asks wpa_supplicant. Not `iw`: with a hotspot on, its questions can hold
+    the driver up for seconds."""
+    done = run("wpa_cli", "-p", f"{RUN}/ctrl", "-i", RADIO, command)
+    return None if done.returncode or done.stdout.startswith("FAIL") else done.stdout
+
+
+def broadcasting():
+    return "wpa_state=COMPLETED" in (radio("status") or "")
+
+
+def clients(stations, leases):
+    """Who is connected, with what they were given and call themselves."""
+    known = {}
+    for line in leases.splitlines():
+        parts = line.split()
+        if len(parts) >= 4:
+            known[parts[1].lower()] = (parts[2], "" if parts[3] == "*" else parts[3])
+    found = []
+    for mac in re.findall(r"^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$", stations, re.M | re.I):
+        ip, name = known.get(mac.lower(), ("", ""))
+        found.append({"mac": mac.lower(), "ip": ip, "name": name})
+    return found
+
+
+def ready():
+    path = os.environ.get("NOTIFY_SOCKET")
+    if path:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.sendto(b"READY=1", "\0" + path[1:] if path[0] == "@" else path)
+
+
+def must(why, *args):
+    done = run(*args)
+    if done.returncode:
+        print(args[0], done.stderr.strip(), file=sys.stderr)
+        raise Failed(why)
+
+
+def run_hotspot():
+    """The service: up, then watched until it is empty too long or gone.
+    `clean_hotspot` runs after it, however it ends."""
+    os.makedirs(RUN, mode=0o755, exist_ok=True)
+    try:
+        start_hotspot()
+    except Failed as why:
+        write(f"{RUN}/error", str(why))
+        raise
+    # The phone stays awake while it shares: its processor passes the traffic.
+    subprocess.Popen(["systemd-inhibit", "--what=sleep", "--mode=block", "--who=Hotspot",
+                      "--why=Sharing the connection", "sleep", "infinity"])
+    ready()
+    watch_hotspot()
 
 
 def watch_hotspot():
-    idle = None
-    while device := hotspot_device():
+    """Until the radio is gone, or nobody was there for too long."""
+    idle, shown = None, None
+    while broadcasting():
+        stations = radio("list_sta")
+        try:
+            with open(LEASES) as f:
+                leases = f.read()
+        except OSError:
+            leases = ""
+        here = clients(stations or "", leases)
+        if here != shown and stations is not None:
+            write(f"{RUN}/clients.json", json.dumps(here) + "\n")
+            shown = here
         limit = load()["hotspotIdle"]
-        stations = run("iw", "dev", device, "station", "dump")
         now = time.monotonic()
         # Not knowing who is connected counts as somebody.
-        if stations.returncode or "Station " in stations.stdout or limit <= 0:
+        if stations is None or here or limit <= 0:
             idle = None
         else:
             idle = idle or now
             if now - idle >= limit:
-                run("nmcli", "connection", "down", HOTSPOT)
                 return
         time.sleep(5)
 
 
+def start_hotspot():
+    config = profile()
+    if run("nmcli", "-g", "WIFI", "radio").stdout.strip() == "disabled":
+        raise Failed("Turn Wi-Fi on first")
+    try:
+        with open(f"/sys/class/net/{STATION}/address") as f:
+            address = radio_address(f.read())
+    except OSError:
+        raise Failed("Wi-Fi is not available")
+    failed = "Could not start the hotspot"
+    text = supplicant(config, frequency_beside(run("iw", "dev", STATION, "link").stdout))
+    with open(os.open(f"{RUN}/radio.conf", os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+    must(failed, "iw", "dev", STATION, "interface", "add", RADIO, "type", "__ap",
+         "addr", address)
+    must(failed, "nmcli", "connection", "add", "save", "no", "type", "bridge",
+         "ifname", BRIDGE, "con-name", SHARING, "autoconnect", "no",
+         "bridge.stp", "no", "ipv4.method", "shared", "ipv6.method", "disabled")
+    must(failed, "nmcli", "connection", "up", SHARING)
+    # Part of this service, so it ends with it.
+    subprocess.Popen(["wpa_supplicant", "-i", RADIO, "-b", BRIDGE, "-D", "nl80211",
+                      "-c", f"{RUN}/radio.conf"], stdout=subprocess.DEVNULL)
+    for _ in range(40):
+        if broadcasting():
+            must(failed, "ip", "link", "set", RADIO, "master", BRIDGE)
+            return
+        time.sleep(0.25)
+    raise Failed(failed)
+
+
+def clean_hotspot():
+    run("nmcli", "connection", "delete", SHARING)
+    run("ip", "link", "del", BRIDGE)
+    run("iw", "dev", RADIO, "del")
+    for name in ("radio.conf", "clients.json"):
+        try:
+            os.unlink(f"{RUN}/{name}")
+        except OSError:
+            pass
+
+
+def switch_hotspot(on):
+    if not on:
+        run("systemctl", "stop", UNIT)
+        return
+    if hotspot_on():
+        return
+    # One that is ending still cleans up.
+    run("systemctl", "stop", UNIT)
+    me = os.path.abspath(__file__)
+    try:
+        os.unlink(f"{RUN}/error")
+    except OSError:
+        pass
+    started = run("systemd-run", "--quiet", "--collect", f"--unit={UNIT}",
+                  "--service-type=notify",
+                  "--property=TimeoutStartSec=30", "--property=TimeoutStopSec=10",
+                  f"--property=ExecStopPost={me} hotspot-clean",
+                  me, "hotspot-run")
+    if started.returncode:
+        try:
+            with open(f"{RUN}/error") as f:
+                raise Failed(f.read())
+        except OSError:
+            raise Failed("Could not start the hotspot")
+
+
 def event(iface, action):
     if action in ("up", "down", "vpn-up", "vpn-down", "dhcp4-change"):
-        if hotspot_device() and load()["hotspotIdle"] > 0:
-            start_watch()
-        if not iface.startswith("dl"):
+        if not iface.startswith("dl") and iface not in (BRIDGE, RADIO):
             refresh()
 
 
-def start_watch():
-    run("systemd-run", "--quiet", "--collect", f"--unit={IDLE_UNIT}",
-        os.path.abspath(__file__), "watch-hotspot")
-
-
 def main(args):
-    if args == ["watch-hotspot"]:
-        return watch_hotspot()
+    # Without the lock: these take a while, and start events that want it.
+    match args:
+        case ["hotspot", "on" | "off" as value]:
+            return switch_hotspot(value == "on")
+        case ["hotspot-run"]:
+            return run_hotspot()
+        case ["hotspot-clean"]:
+            return clean_hotspot()
     with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         match args:
@@ -293,12 +482,10 @@ def main(args):
                 state = load()
                 state["hotspotIdle"] = int(seconds)
                 save(state)
-                if state["hotspotIdle"] and hotspot_device():
-                    start_watch()
             case ["event", iface, action]:
                 event(iface, action)
             case _:
-                raise Failed("Usage: nx809j-network dns|dns-vpn|hotspot-idle …")
+                raise Failed("Usage: nx809j-network dns|dns-vpn|hotspot-idle|hotspot …")
 
 
 if __name__ == "__main__":

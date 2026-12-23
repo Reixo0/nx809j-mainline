@@ -1,0 +1,9 @@
+# The hotspot's interface keeps the address nx809j-network gives it. Without
+# this, nx809j-wifi-mac's rule for the Wi-Fi driver would give it wlan0's, and
+# the kernel refuses two interfaces with one address.
+[Match]
+OriginalName=ap0
+
+[Link]
+NamePolicy=
+MACAddressPolicy=none
