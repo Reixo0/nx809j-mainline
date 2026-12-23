@@ -192,6 +192,10 @@ for d in ringtones notifications ui keys; do
   install -Dm644 -t "$n/usr/share/larks/sounds/$d" "$W/larks-apps/sounds/$d"/*
 done
 install -m644 "$W/larks-apps/sounds/LICENSE-aosp" "$n/usr/share/licenses/larks-apps-nx809j/"
+# the apps' font, unmodified (OFL-1.1)
+F="$W/larks-apps/fonts/google-sans-flex"
+install -Dm644 "$F/GoogleSansFlex.ttf" "$n/usr/share/fonts/larks/GoogleSansFlex.ttf"
+install -Dm644 -t "$n/usr/share/licenses/larks-apps-nx809j/google-sans-flex" "$F/OFL.txt" "$F/TRADEMARKS.md"
 
 if find "$ST" -type f -perm /111 ! -name '*.toml' -exec file {} + | grep ELF | grep -v 'ARM aarch64'; then
   echo "not everything is aarch64" >&2; exit 1
