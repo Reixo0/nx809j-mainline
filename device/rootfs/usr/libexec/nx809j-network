@@ -1,0 +1,308 @@
+#!/usr/bin/python3 -I
+"""Private DNS and the hotspot's idle switch-off, for Phone Settings.
+
+  nx809j-network dns off|auto|host NAME   Android's Private DNS modes
+  nx809j-network dns-vpn on|off           "Disable for VPN"
+  nx809j-network hotspot-idle SECONDS     0 never switches it off
+  nx809j-network event IFACE ACTION       from NetworkManager's dispatcher
+  nx809j-network watch-hotspot            switches an idle hotspot off
+
+Settings starts the first three through sudo. What was chosen is in STATE,
+which everyone may read; systemd-resolved gets it as a drop-in.
+"""
+
+import fcntl
+import ipaddress
+import json
+import os
+import random
+import re
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import time
+
+STATE = "/etc/nx809j-network.json"
+DROPIN = "/etc/systemd/resolved.conf.d/90-nx809j-private-dns.conf"
+LOCK = "/run/nx809j-network.lock"
+HOTSPOT = "Hotspot"
+IDLE_UNIT = "nx809j-hotspot-idle"
+# Asked last for a provider's address, when no network's own server answers
+PUBLIC = ["1.1.1.1", "9.9.9.9"]
+DEFAULTS = {"mode": "off", "host": "", "addresses": [], "vpnOff": False,
+            "hotspotIdle": 0}
+
+
+class Failed(Exception):
+    """Said to the user as it is."""
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+def load():
+    state = dict(DEFAULTS)
+    try:
+        with open(STATE) as f:
+            saved = json.load(f)
+        state.update({k: v for k, v in saved.items()
+                      if type(v) is type(DEFAULTS.get(k))})
+    except (OSError, ValueError, AttributeError):
+        pass
+    return state
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    with open(path + ".new", "w") as f:
+        f.write(text)
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(path + ".new", path)
+
+
+def save(state):
+    write(STATE, json.dumps(state, indent=1) + "\n")
+
+
+def valid_host(name):
+    labels = name.split(".")
+    if len(name) > 253 or len(labels) < 2 or labels[-1].isdigit():
+        return False
+    return all(re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+               for label in labels)
+
+
+# --- Looking a provider up, before its own server can be asked ---
+
+def question(name, kind, ident):
+    packed = b"".join(bytes([len(part)]) + part.encode() for part in name.split("."))
+    return struct.pack("!6H", ident, 0x0100, 1, 0, 0, 0) + packed + b"\0" + \
+        struct.pack("!2H", kind, 1)
+
+
+def skip_name(data, at):
+    while True:
+        size = data[at]
+        if size >= 0xC0:
+            return at + 2
+        at += 1 + size
+        if size == 0:
+            return at
+
+
+def answers(data, kind, ident):
+    """The addresses in a reply; nothing from a broken or foreign one."""
+    try:
+        got, flags, asked, count = struct.unpack("!4H", data[:8])
+        if got != ident or not flags & 0x8000 or flags & 0x000F:
+            return []
+        at = 12
+        for _ in range(asked):
+            at = skip_name(data, at) + 4
+        found = []
+        for _ in range(count):
+            at = skip_name(data, at)
+            rtype, _, _, size = struct.unpack("!2HIH", data[at:at + 10])
+            at += 10
+            if rtype == kind and size == (4 if kind == 1 else 16):
+                found.append(str(ipaddress.ip_address(data[at:at + size])))
+            at += size
+        return found
+    except (IndexError, struct.error, ValueError):
+        return []
+
+
+def link_servers(text):
+    """The servers of every network in `resolvectl dns`, not Android's."""
+    found = []
+    for line in text.splitlines():
+        match = re.match(r"Link \d+ \((\S+)\):\s*(.*)", line)
+        if not match or match[1].startswith("dl"):
+            continue
+        for server in match[2].split():
+            server = server.split("#")[0]
+            try:
+                ipaddress.ip_address(server)
+            except ValueError:
+                continue
+            if server not in found and "%" not in server:
+                found.append(server)
+    return found
+
+
+def look_up(name):
+    servers = link_servers(run("resolvectl", "dns").stdout)
+    servers += [server for server in PUBLIC if server not in servers]
+    for kind in (1, 28):
+        for server in servers:
+            family = socket.AF_INET6 if ":" in server else socket.AF_INET
+            ident = random.SystemRandom().randrange(65536)
+            try:
+                with socket.socket(family, socket.SOCK_DGRAM) as sock:
+                    sock.settimeout(1.5)
+                    sock.connect((server, 53))
+                    sock.send(question(name, kind, ident))
+                    found = answers(sock.recv(4096), kind, ident)
+            except OSError:
+                continue
+            if found:
+                return sorted(found)[:3]
+    return []
+
+
+def reachable(name, address):
+    """Whether the server speaks DNS over TLS under that name."""
+    try:
+        with socket.create_connection((address, 853), 4) as raw:
+            with ssl.create_default_context().wrap_socket(raw, server_hostname=name):
+                return True
+    except (OSError, ssl.SSLError):
+        return False
+
+
+# --- systemd-resolved ---
+
+def vpn_up():
+    out = run("nmcli", "-t", "-f", "TYPE,STATE", "connection", "show", "--active").stdout
+    return any(line.split(":")[0] in ("vpn", "wireguard") and line.endswith(":activated")
+               for line in out.splitlines())
+
+
+def dropin(state, vpn):
+    mode = "off" if state["vpnOff"] and vpn else state["mode"]
+    head = "# Written by nx809j-network (Phone Settings, Private DNS).\n[Resolve]\n"
+    if mode == "auto":
+        return head + "DNSOverTLS=opportunistic\n"
+    if mode == "host" and state["addresses"]:
+        servers = " ".join(f"{a}#{state['host']}" for a in state["addresses"])
+        # Only this server, for every name: the networks' own are not asked.
+        return head + f"DNS=\nDNS={servers}\nFallbackDNS=\nDNSOverTLS=yes\nDomains=~.\n"
+    return ""
+
+
+def apply(state):
+    text = dropin(state, state["vpnOff"] and vpn_up())
+    try:
+        with open(DROPIN) as f:
+            old = f.read()
+    except OSError:
+        old = ""
+    if text == old:
+        return
+    if text:
+        write(DROPIN, text)
+    else:
+        os.unlink(DROPIN)
+    if run("systemctl", "reload-or-restart", "systemd-resolved").returncode:
+        raise Failed("Could not change the DNS settings")
+    # The USB network to a computer asks public servers for every name too;
+    # nx809j-usb-uplink leaves that out while a provider is set.
+    run("resolvectl", "revert", "usb0")
+    run("systemctl", "try-restart", "nx809j-usb-uplink")
+
+
+def set_dns(args):
+    state = load()
+    if args in (["off"], ["auto"]):
+        state["mode"] = args[0]
+    elif len(args) == 2 and args[0] == "host":
+        name = args[1].strip().rstrip(".").lower()
+        if not valid_host(name):
+            raise Failed("The hostname you typed isn’t valid")
+        found = [a for a in look_up(name) if reachable(name, a)]
+        if not found:
+            raise Failed("Private DNS server cannot be accessed")
+        state.update(mode="host", host=name, addresses=found)
+    else:
+        raise Failed("Unknown Private DNS mode")
+    apply(state)
+    save(state)
+
+
+def refresh():
+    """A network came or went: the VPN rule, and the provider's address."""
+    state = load()
+    if state["mode"] == "host":
+        found = [a for a in look_up(state["host"]) if reachable(state["host"], a)]
+        # Without an answer the last known address stays: never fall back to
+        # unencrypted names.
+        if found and found != state["addresses"]:
+            state["addresses"] = found
+            save(state)
+    apply(state)
+
+
+# --- The hotspot ---
+
+def hotspot_device():
+    out = run("nmcli", "-t", "-f", "NAME,DEVICE,STATE", "connection", "show", "--active").stdout
+    for line in out.splitlines():
+        parts = line.rsplit(":", 2)
+        if len(parts) == 3 and parts[0] == HOTSPOT and parts[2] == "activated":
+            return parts[1]
+    return None
+
+
+def watch_hotspot():
+    idle = None
+    while device := hotspot_device():
+        limit = load()["hotspotIdle"]
+        stations = run("iw", "dev", device, "station", "dump")
+        now = time.monotonic()
+        # Not knowing who is connected counts as somebody.
+        if stations.returncode or "Station " in stations.stdout or limit <= 0:
+            idle = None
+        else:
+            idle = idle or now
+            if now - idle >= limit:
+                run("nmcli", "connection", "down", HOTSPOT)
+                return
+        time.sleep(5)
+
+
+def event(iface, action):
+    if action in ("up", "down", "vpn-up", "vpn-down", "dhcp4-change"):
+        if hotspot_device() and load()["hotspotIdle"] > 0:
+            start_watch()
+        if not iface.startswith("dl"):
+            refresh()
+
+
+def start_watch():
+    run("systemd-run", "--quiet", "--collect", f"--unit={IDLE_UNIT}",
+        os.path.abspath(__file__), "watch-hotspot")
+
+
+def main(args):
+    if args == ["watch-hotspot"]:
+        return watch_hotspot()
+    with open(LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        match args:
+            case ["dns", *rest]:
+                set_dns(rest)
+            case ["dns-vpn", "on" | "off" as value]:
+                state = load()
+                state["vpnOff"] = value == "on"
+                apply(state)
+                save(state)
+            case ["hotspot-idle", seconds] if re.fullmatch(r"\d{1,5}", seconds):
+                state = load()
+                state["hotspotIdle"] = int(seconds)
+                save(state)
+                if state["hotspotIdle"] and hotspot_device():
+                    start_watch()
+            case ["event", iface, action]:
+                event(iface, action)
+            case _:
+                raise Failed("Usage: nx809j-network dns|dns-vpn|hotspot-idle …")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Failed as why:
+        sys.exit(str(why))

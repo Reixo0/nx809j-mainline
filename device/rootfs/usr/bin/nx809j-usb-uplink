@@ -5,8 +5,11 @@ update() {
 	carrier=$(cat /sys/class/net/usb0/carrier 2>/dev/null)
 	if [ "$carrier" = 1 ]; then
 		ip route replace default via 172.16.42.2 dev usb0 metric 1000
-		resolvectl dns usb0 $DNS
-		resolvectl domain usb0 '~.'
+		# With a Private DNS provider set, only that one is asked.
+		if ! grep -qs '^Domains=~' /etc/systemd/resolved.conf.d/90-nx809j-private-dns.conf; then
+			resolvectl dns usb0 $DNS
+			resolvectl domain usb0 '~.'
+		fi
 	else
 		ip route del default via 172.16.42.2 dev usb0 metric 1000 2>/dev/null
 	fi
