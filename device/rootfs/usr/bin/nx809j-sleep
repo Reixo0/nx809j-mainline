@@ -117,6 +117,8 @@ AWAKE_MAX = 75
 POLL = 2
 # Seconds after a wakeup before checking that Wi-Fi came back up
 WIFI_CHECK_DELAY = 20
+# Seconds awake without a link before NetworkManager is asked about it
+WIFI_STALE = 20
 # After an early wakeup (Android alarm, mobile data), sleep again after this
 # long
 ANDROID_ALARM_WINDOW = 4
@@ -1225,6 +1227,41 @@ def wifi_revive():
     run(["ip", "link", "set", "wlan0", "up"])
 
 
+# Monotonic time Wi-Fi was first seen without a link while NetworkManager
+# counts it connected
+_stale_since = None
+
+
+def wifi_unstick(now):
+    """Reset Wi-Fi when NetworkManager counts a lost connection as connected.
+
+    After the same firmware crash the interface may come back up by itself,
+    without its connection. wpa_supplicant then goes from "interface disabled"
+    to "scanning", never "disconnected", which is what NetworkManager waits
+    for: it neither notices nor looks for networks again. Taking the device
+    away from it and giving it back clears that. It gives up a connection it
+    knows it lost after 15 s by itself, hence WIFI_STALE."""
+    global _stale_since
+    try:
+        with open("/sys/class/net/wlan0/carrier") as f:
+            linked = f.read().strip() == "1"
+    except OSError:  # down: wifi_revive's
+        linked = True
+    if linked:
+        _stale_since = None
+        return
+    if _stale_since is None:
+        _stale_since = now
+    if now - _stale_since < WIFI_STALE:
+        return
+    _stale_since = None
+    if nm_wifi_state() != "connected":
+        return
+    log("Wi-Fi has no link but counts as connected: resetting it")
+    run(["nmcli", "device", "set", "wlan0", "managed", "no"])
+    run(["nmcli", "device", "set", "wlan0", "managed", "yes"])
+
+
 def android_netns_ss():
     """The ss command for Android's network, or None."""
     pid = run(["pgrep", "-x", "logd"]).split()
@@ -1530,6 +1567,7 @@ def main():
         if wifi_check is not None and now >= wifi_check and asleep is None:
             wifi_check = None
             wifi_revive()
+        wifi_unstick(now)
         on = screen_on()
         if on:
             was_on = True
