@@ -111,7 +111,7 @@ PW=$CARGO_TARGET_DIR/$TARGET/release
 for s in haptics/hapticd sensors/steinerd camera/braun modem/dmail audio/callaudio screen/screen-record wallpaper/wallpaper-depth; do cross "$W/larks-phone/services/$s"; done
 export CARGO_TARGET_DIR=$OUT/apps-rust
 AP=$CARGO_TARGET_DIR/$TARGET/release
-for a in camera sensors settings calls messages markup files; do cross "$W/larks-apps/apps/$a"; done
+for a in camera sensors settings calls messages markup files gallery; do cross "$W/larks-apps/apps/$a"; done
 
 # Stage what each package holds
 ST=$(realpath -m "${STAGE:-$W/stage}"); rm -rf "$ST"
@@ -173,7 +173,7 @@ n=$ST/apps; mkdir -p "$n/usr/bin" "$n/usr/share/applications" \
   "$n/usr/share/icons/hicolor/512x512/apps" "$n/usr/share/licenses/larks-apps-nx809j"
 # Messages keeps its name: Calls and its notifier look for "messages"
 for a in camera:Camera:larks-camera sensors:Sensors:larks-sensors settings:Settings:larks-phone-settings \
-    calls:Calls:larks-calls messages:Messages:messages markup:Markup:larks-markup files:Files:larks-files; do
+    calls:Calls:larks-calls messages:Messages:messages markup:Markup:larks-markup files:Files:larks-files gallery:Gallery:larks-gallery; do
   IFS=: read -r d N b <<< "$a"
   install -m755 "$AP/$d" "$n/usr/bin/$b"
   sed "s|^Exec=[^ ]*|Exec=/usr/bin/$b|; s|^Name=Settings\$|Name=Phone Settings|" \
