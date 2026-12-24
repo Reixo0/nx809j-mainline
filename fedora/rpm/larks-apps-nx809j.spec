@@ -22,6 +22,7 @@ Requires:       larks-phone-nx809j larks-nx809j mesa-vulkan-drivers vulkan-loade
 Requires:       pipewire pipewire-utils sound-theme-freedesktop
 # Files: archives, video thumbnails, file types
 Requires:       zip unzip tar ffmpeg-free glib2 poppler-utils alsa-lib pipewire-alsa
+Requires:       larks-ffmpeg-hw
 
 %description
 Larks's Camera, Sensors, Phone Settings, Calls, Messages, Markup and Files apps for the

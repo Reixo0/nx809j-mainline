@@ -1,0 +1,57 @@
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Subject: [PATCH] avcodec/v4l2_m2m_dec: give pictures the stream's rotation
+
+The pictures had none of the stream's side data, so ffmpeg did not turn
+those of phones that were held upright. Their own times stay.
+
+Tested on the RedMagic 11 Pro (iris, Kaanapali) with FFmpeg n9.0.3.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -182,6 +182,17 @@
+     return 0;
+ }
+ 
++static int v4l2_dequeue_frame(AVCodecContext *avctx, V4L2Context *capture,
++                              AVFrame *frame, int timeout)
++{
++    int ret = ff_v4l2_context_dequeue_frame(capture, frame, timeout);
++    if (ret < 0)
++        return ret;
++
++    /* what the container says of the stream, such as its rotation */
++    return ff_decode_frame_props(avctx, frame);
++}
++
+ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+ {
+     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
+@@ -195,7 +206,7 @@
+             if (ret == AVERROR(EAGAIN))
+                 /* nothing to dequeue until a packet restarts capture */
+                 return capture->streamon ?
+-                       ff_v4l2_context_dequeue_frame(capture, frame, 0) :
++                       v4l2_dequeue_frame(avctx, capture, frame, 0) :
+                        AVERROR(EAGAIN);
+             else if (ret != AVERROR_EOF)
+                 return ret;
+@@ -224,7 +235,7 @@
+     }
+ 
+ dequeue:
+-    return ff_v4l2_context_dequeue_frame(capture, frame, -1);
++    return v4l2_dequeue_frame(avctx, capture, frame, -1);
+ fail:
+     av_packet_unref(&s->buf_pkt);
+     return ret;
+@@ -306,6 +317,7 @@
+         .bsfs           = bsf_name, \
+         .p.capabilities = AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_DELAY | AV_CODEC_CAP_AVOID_PROBING, \
+         .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
++                          FF_CODEC_CAP_SETS_FRAME_PROPS | \
+                           FF_CODEC_CAP_INIT_CLEANUP, \
+         .p.wrapper_name = "v4l2m2m", \
+     }

@@ -1,0 +1,26 @@
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Subject: [PATCH] avcodec/v4l2_buffers: keep tv_usec of times before 0 positive
+
+After a seek, the pictures from the keyframe to the wanted time have times
+below 0. The kernel takes tv_usec as an unsigned 32-bit number, so those
+came back 2^32 us (71 minutes) late and were kept instead of dropped.
+
+Tested on the RedMagic 11 Pro (iris, Kaanapali) with FFmpeg n9.0.3.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -73,6 +73,11 @@
+     v4l2_pts = av_rescale_q(pts, v4l2_get_timebase(out), v4l2_timebase);
+     out->buf.timestamp.tv_usec = v4l2_pts % USEC_PER_SEC;
+     out->buf.timestamp.tv_sec = v4l2_pts / USEC_PER_SEC;
++    /* the kernel takes tv_usec as unsigned */
++    if (out->buf.timestamp.tv_usec < 0) {
++        out->buf.timestamp.tv_usec += USEC_PER_SEC;
++        out->buf.timestamp.tv_sec--;
++    }
+ }
+ 
+ static inline int64_t v4l2_get_pts(V4L2Buffer *avbuf)

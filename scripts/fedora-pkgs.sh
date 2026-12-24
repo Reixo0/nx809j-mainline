@@ -6,7 +6,8 @@
 #   nx809j-device   <- device/rootfs + our audio topology
 #   larks-nx809j, larks-phone-nx809j, larks-apps-nx809j
 #                   <- SYSROOT=<Fedora sysroot> STAGE=$STAGE scripts/build-larks.sh
-#   qbootctl, tqftpserv, hexagonrpc, mobile-config-firefox, iris-vaapi
+#   qbootctl, tqftpserv, hexagonrpc, mobile-config-firefox, iris-vaapi,
+#   larks-ffmpeg-hw
 #                   <- built from source by fedora/build-rpms.sh
 #
 # Output: out/fedora/rpmbuild/{SPECS,SOURCES}. Building needs an aarch64
@@ -91,6 +92,7 @@ fi
 
 # Sources of the packages built from upstream
 cp "$F/hexagonrpc/0001-hexagonrpcd-create-the-audio-PD.patch" "$T/SOURCES/"
+cp "$ROOT"/fedora/ffmpeg-nx809j/*.patch "$T/SOURCES/"
 cp "$ROOT"/fedora/iris-vaapi/*.patch "$ROOT"/fedora/mobile-config-firefox/*.patch "$T/SOURCES/"
 ls -1 "$T/SPECS"
 echo "now on an aarch64 Fedora host: fedora/build-rpms.sh <copy of $T>"

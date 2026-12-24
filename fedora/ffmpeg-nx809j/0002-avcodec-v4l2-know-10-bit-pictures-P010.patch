@@ -1,0 +1,34 @@
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Subject: [PATCH] avcodec/v4l2: know 10-bit pictures (P010)
+
+Qualcomm iris gives HEVC Main 10 and VP9 profile 2 as P010, which the V4L2
+mem2mem decoder did not know, so it could not decode them.
+
+Tested on the RedMagic 11 Pro (iris, Kaanapali) with FFmpeg n9.0.3.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -340,6 +340,7 @@
+     /* fixup special cases */
+     switch (avbuf->context->av_pix_fmt) {
+     case AV_PIX_FMT_NV12:
++    case AV_PIX_FMT_P010LE:
+     case AV_PIX_FMT_NV21:
+         if (avbuf->num_planes > 1)
+             break;
+diff --git a/libavcodec/v4l2_fmt.c b/libavcodec/v4l2_fmt.c
+--- a/libavcodec/v4l2_fmt.c
++++ b/libavcodec/v4l2_fmt.c
+@@ -65,6 +65,9 @@
+ #ifdef V4L2_PIX_FMT_NV12M
+     { AV_FMT(NV12),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV12M) },
+ #endif
++#ifdef V4L2_PIX_FMT_P010
++    { AV_FMT(P010LE),      AV_CODEC(RAWVIDEO),    V4L2_FMT(P010) },
++#endif
+ #ifdef V4L2_PIX_FMT_NV21M
+     { AV_FMT(NV21),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV21M) },
+ #endif
