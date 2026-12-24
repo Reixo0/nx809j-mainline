@@ -14,7 +14,7 @@ local changes.
 | `nx809j-wifi-mac` (+ service) | Wi-Fi MAC address from the persist partition (read only, `debugfs -c`) |
 | `nx809j-bt-addr` (+ service) | Bluetooth address from the persist partition (read only) |
 | `nx809j-mark-boot-successful.service` | `qbootctl -m a`, as Android does every boot, so ABL keeps slot a bootable |
-| `nx809j-usb-uplink.service` | Internet through the PC over the USB network (172.16.42.2) |
+| `nx809j-usb-uplink.service` | Internet through the PC over the USB network (172.16.42.2), only while the PC shares its own |
 | `50-nx809j-usb0-unmanaged.conf` | Keeps NetworkManager off `usb0` (the rootfs may come over NBD on it) |
 | `nx809j-cpufreq-boost.conf` | Allows the prime cores' boost steps (4.51 and 4.61 GHz) |
 | UCM (`Nubia-NX809J.conf`, `HiFi.conf`, `VoiceCall.conf`) | ALSA use case profile: speakers, mic, headphones, headset mic, calls |

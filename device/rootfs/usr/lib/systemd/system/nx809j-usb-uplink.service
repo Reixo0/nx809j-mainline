@@ -16,6 +16,8 @@ EnvironmentFile=-/etc/nx809j-usb-uplink.conf
 ExecStart=/usr/bin/nx809j-usb-uplink
 Restart=on-failure
 ExecStopPost=-/usr/sbin/ip route del default via 172.16.42.2 dev usb0 metric 1000
+ExecStopPost=-/usr/sbin/ip rule del oif usb0 lookup 4209
+ExecStopPost=-/usr/bin/resolvectl revert usb0
 
 [Install]
 WantedBy=multi-user.target
