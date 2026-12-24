@@ -15,7 +15,8 @@
 %global krel 0
 # Release: never raise it for the same krel. Install-only packages go in side
 # by side, and two with one krel own the same files, so dnf refuses the whole
-# update. A changed package needs a new krel (a kernel commit).
+# update. A changed package needs a new krel: a kernel commit, whose count
+# scripts/copr-release.sh puts in the name.
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 %global _build_id_links none

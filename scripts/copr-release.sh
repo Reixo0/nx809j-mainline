@@ -76,6 +76,12 @@ build() {
     "$(for f in larks larks-phone larks-apps larks-gpui; do
          printf '%s %s ' "$f" "$(git -C "$REL/larks-build/$f" rev-parse --short HEAD)"; done)"
 
+  # Each release's kernel has a name of its own (the count of our commits, as
+  # in the package's version): kernel packages install side by side, and two
+  # with one name own the same module folder, which stops every update.
+  local base
+  base=$(git -C "$REL/repo/linux" describe --tags --abbrev=0 --match 'next-*')
+  export LOCALVERSION=-r$(git -C "$REL/repo/linux" rev-list --count "$base..HEAD")
   # Refresh .config in case the kernel branch or configs/nx809j.config changed
   rm -f "$REL/repo/out/kernel/.config"
   "$REL/repo/scripts/build.sh" all
