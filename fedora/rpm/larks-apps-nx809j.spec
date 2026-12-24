@@ -9,7 +9,7 @@
 Name:           larks-apps-nx809j
 Version:        0
 Release:        1%{?dist}
-Summary:        Larks's Camera, Sensors, Phone Settings, Calls, Messages and Markup apps
+Summary:        Larks's Camera, Sensors, Phone Settings, Calls, Messages, Markup and Files apps
 License:        LicenseRef-Sustainable-Use-1.0 AND Apache-2.0 AND OFL-1.1
 URL:            https://github.com/Reixo0/larks-apps
 ExclusiveArch:  aarch64
@@ -20,9 +20,11 @@ Obsoletes:      denial-apps-nx809j
 Provides:       denial-apps-nx809j = %{version}-%{release}
 Requires:       larks-phone-nx809j larks-nx809j mesa-vulkan-drivers vulkan-loader
 Requires:       pipewire pipewire-utils sound-theme-freedesktop
+# Files: archives, video thumbnails, file types
+Requires:       zip unzip tar ffmpeg-free glib2
 
 %description
-Larks's Camera, Sensors, Phone Settings, Calls, Messages and Markup apps for the
+Larks's Camera, Sensors, Phone Settings, Calls, Messages, Markup and Files apps for the
 Nubia RedMagic 11 Pro.
 
 %prep
