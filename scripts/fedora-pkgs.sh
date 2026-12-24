@@ -91,6 +91,6 @@ fi
 
 # Sources of the packages built from upstream
 cp "$F/hexagonrpc/0001-hexagonrpcd-create-the-audio-PD.patch" "$T/SOURCES/"
-cp "$ROOT"/fedora/iris-vaapi/*.patch "$T/SOURCES/"
+cp "$ROOT"/fedora/iris-vaapi/*.patch "$ROOT"/fedora/mobile-config-firefox/*.patch "$T/SOURCES/"
 ls -1 "$T/SPECS"
 echo "now on an aarch64 Fedora host: fedora/build-rpms.sh <copy of $T>"

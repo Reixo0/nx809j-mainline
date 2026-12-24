@@ -1,0 +1,50 @@
+From: Reixo <125610085+Reixo0@users.noreply.github.com>
+Subject: [PATCH] Let the user keep Firefox's own look
+
+Phone Settings leaves ~/.config/larks/firefox-own-look for it: the style
+sheets and the tab counter then stay out, the preferences do not.
+---
+diff --git a/src/modules/boot.sys.mjs b/src/modules/boot.sys.mjs
+index a23c28f..5b81219 100644
+--- a/src/modules/boot.sys.mjs
++++ b/src/modules/boot.sys.mjs
+@@ -124,6 +124,18 @@ function register_fluent_sources() {
+   }
+ }
+ 
++/**
++ * Whether the user keeps Firefox's own look (Larks' Phone Settings, Apps).
++ * The preferences and user agents stay, so that pages still fit the screen.
++ */
++function keeps_own_look() {
++    const mark = Services.dirsvc.get("Home", Ci.nsIFile);
++    for (const part of [".config", "larks", "firefox-own-look"]) {
++        mark.append(part);
++    }
++    return mark.exists();
++}
++
+ /**
+  * Bootstrapping
+  */
+@@ -134,12 +146,14 @@ function register_fluent_sources() {
+         // TODO:
+         // - Can we target chrome or content context separately?
+         //   See: https://searchfox.org/mozilla-central/source/dom/interfaces/base/nsIDOMWindowUtils.idl#1891-1915
+-        const stylesheet = new StyleSheetManager();
+-        try {
+-            const tabCounter = new TabCounter();
+-            tabCounter.init();
+-        } catch(e) {
+-            console.error("TabCounter failed to initialize:", e);
++        if (!keeps_own_look()) {
++            const stylesheet = new StyleSheetManager();
++            try {
++                const tabCounter = new TabCounter();
++                tabCounter.init();
++            } catch(e) {
++                console.error("TabCounter failed to initialize:", e);
++            }
+         }
+         // TODO:
+         // - Fix CSP issue that prevents to load our styles/scripts in about:mobile

@@ -11,4 +11,5 @@ curl -sfL -o "$B/m.tar.gz" \
   "https://gitlab.postmarketos.org/postmarketOS/mobile-config-firefox/-/archive/$VER/mobile-config-firefox-$VER.tar.gz"
 echo "$SUM  $B/m.tar.gz" | sha256sum -c --quiet
 tar -xzf "$B/m.tar.gz" -C "$B"
+patch -d "$B/mobile-config-firefox-$VER" -p1 < "$(dirname "$(realpath "$0")")/mobile-config-firefox/0001-Let-the-user-keep-Firefox-s-own-look.patch"
 make -C "$B/mobile-config-firefox-$VER" install DESTDIR="${1:-}" FIREFOX_DIR=/usr/lib64/firefox

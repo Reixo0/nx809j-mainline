@@ -5,11 +5,13 @@
 
 Name:           mobile-config-firefox
 Version:        5.5.2
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Mobile and privacy friendly configuration for Firefox
 License:        MPL-2.0
 URL:            https://gitlab.postmarketos.org/postmarketOS/mobile-config-firefox
 Source0:        %{url}/-/archive/%{version}/%{name}-%{version}.tar.gz
+# A switch in Phone Settings for those who want Firefox's own look
+Patch0:         0001-Let-the-user-keep-Firefox-s-own-look.patch
 BuildRequires:  make
 Requires:       firefox
 
@@ -17,7 +19,7 @@ Requires:       firefox
 Firefox user interface and preferences adapted to phones, from postmarketOS.
 
 %prep
-%autosetup
+%autosetup -p1
 
 %build
 
