@@ -187,6 +187,14 @@ for u in calls/packaging/calls-ringer messages/packaging/messages-notifier; do
 done
 install -m644 "$W/larks-apps/LICENSE.md" "$W/larks-apps/libraries/larks-look-gpui/LICENSE-material-symbols" \
   "$n/usr/share/licenses/larks-apps-nx809j/"
+# Files as the window where apps open and save files, and for folders. Its
+# FileManager1 goes where it is found before Dolphin's.
+FP="$W/larks-apps/apps/files/packaging"
+sed 's|^ExecStart=.*/files|ExecStart=/usr/bin/larks-files|' "$FP/larks-files-portal.service" > "$n/usr/lib/systemd/user/larks-files-portal.service"
+install -Dm644 -t "$n/usr/share/xdg-desktop-portal/portals" "$FP/larks-files.portal"
+install -Dm644 -t "$n/usr/share/dbus-1/services" "$FP/org.freedesktop.impl.portal.desktop.larks.files.service"
+install -Dm644 -t "$n/usr/local/share/dbus-1/services" "$FP/org.freedesktop.FileManager1.service"
+install -Dm644 -t "$n/usr/share/applications" "$FP/larks-mimeapps.list"
 # ringtones, notification sounds, the system's and the dial pad's (AOSP's, Apache-2.0)
 for d in ringtones notifications ui keys; do
   install -Dm644 -t "$n/usr/share/larks/sounds/$d" "$W/larks-apps/sounds/$d"/*
